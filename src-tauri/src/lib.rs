@@ -1,9 +1,14 @@
 use tauri::{
-    Manager,
     image::Image,
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    Emitter, Position, Size,
+    Emitter, Manager, Position, Size,
 };
+
+pub mod diagnostics;
+pub mod evidence;
+pub mod mcp;
+pub mod providers;
+pub mod security;
 
 #[tauri::command]
 fn greet(name: &str) -> String {
@@ -77,10 +82,13 @@ pub fn run() {
 
                     if is_right {
                         if let Some(window) = tray.app_handle().get_webview_window("main") {
-                            let _ = window.emit("tray-popup", serde_json::json!({
-                                "x": (rx + rw / 2.0) as i32,
-                                "y": ry as i32,
-                            }));
+                            let _ = window.emit(
+                                "tray-popup",
+                                serde_json::json!({
+                                    "x": (rx + rw / 2.0) as i32,
+                                    "y": ry as i32,
+                                }),
+                            );
                         }
                     } else {
                         toggle_main_window(tray.app_handle());
