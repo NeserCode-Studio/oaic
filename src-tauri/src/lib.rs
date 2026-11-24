@@ -1,26 +1,47 @@
+use std::sync::Arc;
+
 use tauri::{
     image::Image,
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     Emitter, Manager, Position, Size,
 };
 
+use diagnostics::logging::RuntimeLogger;
+use providers::netease::NeteaseQrController;
+use providers::{media_fetch::MediaFetchService, CatalogService, MediaResolutionService};
+use security::session::AccountSessionStore;
+use storage::{FileCache, DEFAULT_CACHE_CAPACITY_BYTES};
+
+pub mod commands;
 pub mod diagnostics;
+pub mod domain;
 pub mod evidence;
 pub mod mcp;
 pub mod providers;
 pub mod security;
+pub mod storage;
 
 #[tauri::command]
-fn greet(name: &str) -> String {
-    format!("Hello, {}! You've been greeted from Rust!", name)
+fn greet(window: tauri::WebviewWindow, name: &str) -> Result<String, String> {
+    require_app_window(&window)?;
+    Ok(format!("Hello, {}! You've been greeted from Rust!", name))
 }
 
 #[tauri::command]
-fn open_devtools(app: tauri::AppHandle) -> Result<(), String> {
-    app.get_webview_window("main")
-        .ok_or_else(|| "Main window not found".to_string())?
-        .open_devtools();
+fn open_devtools(window: tauri::WebviewWindow) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("devtools are restricted to the main window".to_string());
+    }
+    window.open_devtools();
     Ok(())
+}
+
+fn require_app_window(window: &tauri::WebviewWindow) -> Result<(), String> {
+    if matches!(window.label(), "main" | "tray") {
+        Ok(())
+    } else {
+        Err("this command is unavailable in remote login windows".to_string())
+    }
 }
 
 /// 左键点击托盘图标：显隐主窗口。
@@ -52,7 +73,64 @@ fn toggle_main_window(app: &tauri::AppHandle) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .manage(Arc::<NeteaseQrController>::default())
         .setup(|app| {
+            let log_directory = if cfg!(debug_assertions) {
+                commands::project_root().join(".agent/logs")
+            } else {
+                app.path().app_data_dir()?.join("logs")
+            };
+            let runtime_logger = RuntimeLogger::new(log_directory)?;
+            let _ = runtime_logger.info("app", "application started");
+            let runtime_logger = Arc::new(runtime_logger);
+            let cache_directory = if cfg!(debug_assertions) {
+                commands::project_root().join(".agent/cache")
+            } else {
+                app.path().app_data_dir()?.join("cache")
+            };
+            let cache = Arc::new(FileCache::open(
+                cache_directory.clone(),
+                DEFAULT_CACHE_CAPACITY_BYTES,
+            )?);
+            let session_root = if cfg!(debug_assertions) {
+                commands::project_root().join(".agent/session-vault")
+            } else {
+                app.path().app_data_dir()?.join("session-vault")
+            };
+            let qq_session =
+                match AccountSessionStore::new(&session_root).map_err(|error| error.to_string()) {
+                    Ok(store) => store
+                        .load("qq")
+                        .map_err(|error| error.to_string())
+                        .unwrap_or_else(|error| {
+                            let _ = runtime_logger.info(
+                                "media.resolution",
+                                &format!("QQ session was not loaded: {error}"),
+                            );
+                            None
+                        }),
+                    Err(error) => {
+                        let _ = runtime_logger.info(
+                            "media.resolution",
+                            &format!("QQ session store was not opened: {error}"),
+                        );
+                        None
+                    }
+                };
+            let media_service =
+                MediaResolutionService::new(Some(Arc::clone(&runtime_logger)), qq_session)?;
+            let media_fetcher =
+                MediaFetchService::new(cache_directory, Some(Arc::clone(&runtime_logger)))?;
+            app.manage(Arc::new(CatalogService::new(
+                Arc::clone(&runtime_logger),
+                Arc::clone(&cache),
+            )?));
+            app.manage(Arc::new(media_service));
+            app.manage(Arc::new(media_fetcher));
+            app.manage(cache);
+            app.manage(Arc::<commands::catalog::SearchRequests>::default());
+            app.manage(runtime_logger);
+
             let icon = Image::from_bytes(include_bytes!("../icons/32x32.png"))
                 .expect("Failed to load tray icon");
 
@@ -100,7 +178,28 @@ pub fn run() {
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![greet, open_devtools])
+        .invoke_handler(tauri::generate_handler![
+            greet,
+            open_devtools,
+            commands::auth::start_netease_qr_login,
+            commands::auth::cancel_netease_qr_login,
+            commands::auth::netease_qr_login_status,
+            commands::auth::send_netease_sms_code,
+            commands::auth::login_netease_with_sms,
+            commands::auth::netease_account_status,
+            commands::auth::logout_netease_account,
+            commands::diagnostics::get_log_settings,
+            commands::diagnostics::set_runtime_log_level,
+            commands::diagnostics::read_runtime_logs,
+            commands::catalog::search_music,
+            commands::catalog::cancel_search,
+            commands::catalog::get_track,
+            commands::catalog::get_artist,
+            commands::catalog::get_album,
+            commands::catalog::get_playlist,
+            commands::catalog::get_lyrics,
+            commands::catalog::get_cover
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

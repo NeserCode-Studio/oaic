@@ -1,0 +1,8 @@
+packages: []
+
+onlyBuiltDependencies:
+  - "@swc/core"
+ignoredBuiltDependencies:
+  - esbuild
+  - msw
+strictDepBuilds: false

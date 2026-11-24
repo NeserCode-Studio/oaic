@@ -6,7 +6,7 @@ use std::{
 
 use app_template_lib::{
     diagnostics::{
-        logging::{JsonLogger, LogLevel, LogRecord},
+        logging::{JsonLogger, LogLevel, LogQuery, LogRecord, RuntimeLogger},
         redaction,
     },
     evidence::{recorder::RawEvidence, store::EvidenceStore},
@@ -122,6 +122,46 @@ fn logger_writes_redacted_structured_jsonl() {
         json!(redaction::REDACTION_VERSION)
     );
     assert!(record["timestamp"].as_str().unwrap().ends_with('Z'));
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn runtime_logger_filters_redacts_and_persists_settings() {
+    let root = test_root("runtime-logger");
+    let logger = RuntimeLogger::new(&root).expect("create runtime logger");
+    logger
+        .info("runtime.test", "https://example.com/audio?sign=secret")
+        .expect("write runtime log");
+
+    let page = logger
+        .read(LogQuery {
+            target: Some("runtime".to_string()),
+            ..LogQuery::default()
+        })
+        .expect("read runtime logs");
+    assert_eq!(page.entries.len(), 1);
+    assert_eq!(
+        page.entries[0].message,
+        "https://example.com/audio?<redacted:query>"
+    );
+
+    let empty = logger
+        .read(LogQuery {
+            level: Some(LogLevel::Error),
+            ..LogQuery::default()
+        })
+        .expect("filter runtime logs");
+    assert!(empty.entries.is_empty());
+
+    logger
+        .set_level(LogLevel::Error)
+        .expect("persist runtime log level");
+    logger
+        .info("runtime.test", "suppressed")
+        .expect("skip info");
+    let restored = RuntimeLogger::new(&root).expect("restore runtime logger");
+    assert_eq!(restored.settings().level, LogLevel::Error);
 
     let _ = fs::remove_dir_all(&root);
 }

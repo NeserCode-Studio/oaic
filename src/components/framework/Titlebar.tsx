@@ -14,7 +14,6 @@ import TitlebarOperations, {
 import { useContext } from "react";
 import { ThemeContext } from "@/contexts/theme";
 import { NavigatorContext } from "@/contexts/navigator";
-import TitlebarTitle from "./TitlebarTitle";
 import { useI18n } from "@/composables";
 import { useSettingsDialog } from "@/contexts/settings";
 import * as editorActions from "@/lib/editor.actions";
@@ -38,10 +37,10 @@ export default function Titlebar() {
 
   return (
     <div
-      className="fixed top-0 z-50 flex h-8 w-screen flex-row items-center justify-between border-b border-neutral-400 bg-white pl-2 shadow-sm transition-colors duration-100 ease-in-out dark:border-neutral-600 dark:bg-black"
+      className="bg-background fixed top-0 z-50 flex h-8 w-full flex-row items-center justify-between border-b pl-2 shadow-sm transition-colors duration-100 ease-in-out"
       data-tauri-drag-region
     >
-      <Menubar className="h-6 w-fit gap-1 rounded-none border-0 bg-transparent p-0 text-neutral-600 shadow-none transition-colors duration-100 ease-in-out dark:text-neutral-200">
+      <Menubar className="text-muted-foreground h-6 w-fit gap-1 rounded-none border-0 bg-transparent p-0 shadow-none transition-colors duration-100 ease-in-out">
         <MenubarMenu>
           <MenubarTrigger className="h-full w-fit px-2 text-sm">
             {t("Titlebar.menu.turnto")}
@@ -131,8 +130,6 @@ export default function Titlebar() {
           </MenubarContent>
         </MenubarMenu>
       </Menubar>
-
-      <TitlebarTitle data-tauri-drag-region />
 
       <TitlebarOperations />
     </div>

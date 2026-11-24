@@ -6,6 +6,7 @@ use app_template_lib::{
         store::EvidenceStore,
     },
     providers::{netease::SmsLoginClient, ApiResponse},
+    security::session::AccountSessionStore,
 };
 
 const REFERENCE_REVISION: &str = "npm-4.34.1";
@@ -16,7 +17,10 @@ fn main() {
     });
     let phone = required_env("OAIC_NETEASE_PHONE");
     let country_code = env::var("OAIC_NETEASE_COUNTRY_CODE").unwrap_or_else(|_| "86".to_string());
-    let client = SmsLoginClient::new();
+    let store = AccountSessionStore::new(project_root().join(".agent/session-vault"))
+        .unwrap_or_else(|error| fail(&format!("cannot open Netease device vault: {error}")));
+    let mut client = SmsLoginClient::with_session_store(store)
+        .unwrap_or_else(|error| fail(&format!("cannot restore Netease device: {error}")));
     let recorder = evidence_recorder();
 
     match action.as_str() {
@@ -30,7 +34,7 @@ fn main() {
             let code = response.body["code"].as_i64().unwrap_or_default();
             record_sms_evidence(&recorder, "send", &response, &country_code, None);
             if code == 200 {
-                println!("SMS code request accepted; no phone number or response credential was persisted.");
+                println!("SMS code request accepted with the restored anonymous device; no phone number or response credential was persisted.");
             } else {
                 eprintln!("SMS code request returned body code {code}");
                 process::exit(2);
@@ -74,6 +78,13 @@ fn evidence_recorder() -> EvidenceRecorder {
     EvidenceRecorder::new(store)
 }
 
+fn project_root() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("src-tauri must have a project root")
+        .to_path_buf()
+}
+
 fn record_sms_evidence(
     recorder: &EvidenceRecorder,
     action: &str,
@@ -90,9 +101,9 @@ fn record_sms_evidence(
         "login-sms-send"
     };
     let path = if is_login {
-        "/api/w/login/cellphone"
+        "/weapi/w/login/cellphone"
     } else {
-        "/api/sms/captcha/sent"
+        "/weapi/sms/captcha/sent"
     };
     let body = if is_login {
         serde_json::json!({
@@ -102,13 +113,17 @@ fn record_sms_evidence(
             "countrycode": country_code,
             "captcha": captcha.unwrap_or_default(),
             "remember": "true",
-            "secureCaptcha": ""
+            "secureCaptcha": "",
+            "csrf_token": "",
+            "e_r": false
         })
     } else {
         serde_json::json!({
             "ctcode": country_code,
             "secrete": "music_middleuser_pclogin",
-            "cellphone": "redacted-before-capture"
+            "cellphone": "redacted-before-capture",
+            "csrf_token": "",
+            "e_r": false
         })
     };
     let mut raw = RawEvidence::new("netease", endpoint, "POST", "sms-login", REFERENCE_REVISION)
@@ -118,7 +133,8 @@ fn record_sms_evidence(
             body,
             serde_json::json!({
                 "Referer": "https://music.163.com",
-                "User-Agent": "Mozilla/5.0"
+                "User-Agent": "Mozilla/5.0",
+                "Cookie": "redacted-before-capture"
             }),
         )
         .response(
@@ -128,7 +144,7 @@ fn record_sms_evidence(
         )
         .outcome(response.latency_ms, outcome);
     raw.error_code = (code != 200).then(|| format!("SMS_{code}"));
-    raw.notes = "Direct upstream SMS probe; phone, SMS code, cookies, tokens, and account credentials are redacted and not persisted.".to_string();
+    raw.notes = "Upstream weapi SMS probe using the pinned reference transport and a persistent anonymous device restored from DPAPI. The evidence stores the redacted logical payload rather than encrypted form fields. Phone, SMS code, cookies, tokens, and account credentials are redacted and not persisted in evidence.".to_string();
 
     if let Err(error) = recorder.record(raw) {
         eprintln!("cannot record evidence: {error}");

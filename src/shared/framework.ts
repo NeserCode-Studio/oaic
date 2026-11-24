@@ -6,16 +6,22 @@ export interface I18nTranslateOptions {
 }
 
 export type ThemeType = "light" | "dark";
-export type UseThemeFnReturn = [ThemeType, (theme: ThemeType) => void];
+export type ThemeMode = "system" | ThemeType;
+export type ThemePalette = "neutral" | "ember" | "jade" | "aurora";
+export interface UseThemeFnReturn {
+  theme: ThemeType;
+  mode: ThemeMode;
+  palette: ThemePalette;
+  setThemeMode: (mode: ThemeMode) => void;
+  setPalette: (palette: ThemePalette) => void;
+}
 export type UseThemeFn = (options: {
   localStorageKey?: string;
+  paletteStorageKey?: string;
 }) => UseThemeFnReturn;
 
 export type TitlebarOperationType =
-  | "minimize"
-  | "close"
-  | "theme"
-  | "always-on-top";
+  "minimize" | "close" | "theme" | "always-on-top";
 
 export type TooltipProps = PropsWithChildren<{
   content: string;

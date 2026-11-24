@@ -20,7 +20,7 @@ import type {
 } from "@/shared";
 
 /** 统一的设置项外壳：左侧标题/描述，右侧控件，悬停高亮 */
-function SettingItemShell({
+export function SettingItemShell({
   title,
   description,
   children,

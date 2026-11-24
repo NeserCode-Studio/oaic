@@ -1,6 +1,6 @@
 use serde_json::{Map, Value};
 
-pub const REDACTION_VERSION: u32 = 2;
+pub const REDACTION_VERSION: u32 = 3;
 
 pub fn redaction_kind(key: &str) -> Option<&'static str> {
     let key = key.to_ascii_lowercase();
@@ -17,7 +17,9 @@ pub fn redaction_kind(key: &str) -> Option<&'static str> {
     if key == "musickey"
         || key == "refreshkey"
         || key == "refresh_key"
+        || key == "authst"
         || key == "qm_keyst"
+        || key == "qqmusic_key"
         || key == "p_lskey"
     {
         return Some("credential");
@@ -75,7 +77,75 @@ pub fn redact_text(value: &str) -> String {
     if looks_like_phone_number(value) {
         return redacted("phone");
     }
-    value.to_string()
+    redact_inline_secrets(value)
+}
+
+fn redact_inline_secrets(value: &str) -> String {
+    const KEYS: [&str; 10] = [
+        "set-cookie",
+        "cookie",
+        "authorization",
+        "access_token",
+        "refresh_token",
+        "password",
+        "captcha",
+        "smscode",
+        "verifycode",
+        "phone",
+    ];
+    let lowercase = value.to_ascii_lowercase();
+    let mut output = String::with_capacity(value.len());
+    let mut cursor = 0;
+    let mut search_from = 0;
+    while search_from < value.len() {
+        let mut matched = None;
+        for (index, _) in lowercase[search_from..].char_indices() {
+            let index = search_from + index;
+            if index > 0
+                && !matches!(
+                    lowercase.as_bytes()[index - 1],
+                    b' ' | b'\t' | b'\n' | b'\r' | b'"' | b'\'' | b'{' | b'[' | b'(' | b','
+                )
+            {
+                continue;
+            }
+            for key in KEYS {
+                if !lowercase[index..].starts_with(key) {
+                    continue;
+                }
+                let mut separator = index + key.len();
+                while lowercase.as_bytes().get(separator) == Some(&b' ') {
+                    separator += 1;
+                }
+                if !matches!(lowercase.as_bytes().get(separator), Some(b':' | b'=')) {
+                    continue;
+                }
+                separator += 1;
+                while lowercase.as_bytes().get(separator) == Some(&b' ') {
+                    separator += 1;
+                }
+                let kind = redaction_kind(key).unwrap_or("credential");
+                matched = Some((separator, kind));
+                break;
+            }
+            if matched.is_some() {
+                break;
+            }
+        }
+        let Some((value_start, kind)) = matched else {
+            break;
+        };
+        output.push_str(&value[cursor..value_start]);
+        output.push_str(&redacted(kind));
+        let value_end = value[value_start..]
+            .find(['\r', '\n', ';', ',', '&'])
+            .map(|offset| value_start + offset)
+            .unwrap_or(value.len());
+        cursor = value_end;
+        search_from = value_end;
+    }
+    output.push_str(&value[cursor..]);
+    output
 }
 
 pub fn redact_url(value: &str) -> String {
@@ -143,6 +213,7 @@ mod tests {
                 "unikey": "qr-secret",
                 "musickey": "music-secret",
                 "refresh_key": "refresh-secret",
+                "authst": "music-secret",
                 "musickeyCreateTime": 123,
                 "needRefreshKeyIn": 456,
                 "name": "safe"
@@ -157,6 +228,7 @@ mod tests {
         assert_eq!(value["data"]["unikey"], json!("<redacted:qr-token>"));
         assert_eq!(value["data"]["musickey"], json!("<redacted:credential>"));
         assert_eq!(value["data"]["refresh_key"], json!("<redacted:credential>"));
+        assert_eq!(value["data"]["authst"], json!("<redacted:credential>"));
         assert_eq!(value["data"]["musickeyCreateTime"], json!(123));
         assert_eq!(value["data"]["needRefreshKeyIn"], json!(456));
         assert_eq!(value["data"]["name"], json!("safe"));
@@ -168,5 +240,17 @@ mod tests {
             redact_string("url", "https://example.com/a.mp3?sign=abc&vkey=def"),
             "https://example.com/a.mp3?<redacted:query>"
         );
+    }
+
+    #[test]
+    fn redacts_inline_headers_and_assignments() {
+        let redacted = redact_text(
+            "request failed Cookie: synthetic-secret\nauthorization = Bearer synthetic-token",
+        );
+        assert!(!redacted.contains("synthetic-secret"));
+        assert!(!redacted.contains("synthetic-token"));
+        assert!(redacted.contains("<redacted:cookie>"));
+        assert!(redacted.contains("<redacted:authorization>"));
+        assert_eq!(redact_text("elapsed: 12ms"), "elapsed: 12ms");
     }
 }

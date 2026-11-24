@@ -3,29 +3,42 @@ import "./App.css";
 import Titlebar from "@/components/framework/Titlebar";
 import CommandDialog from "@/components/framework/CommandDialog";
 import { Toaster } from "@/components/ui/sonner";
-import { Routes, Route, useNavigate } from "react-router";
+import { Routes, Route, Navigate, useNavigate } from "react-router";
 
 import { useTheme, useI18nLogic } from "@/composables";
-import { lazy, Suspense, useEffect, useMemo, useState, useCallback, useRef } from "react";
-import { ScrollArea } from "@/components/ui/scroll-area";
-import { useLocalStorageState } from "ahooks";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useMemo,
+  useState,
+  useCallback,
+  useRef,
+} from "react";
 import { getCurrentWindow, PhysicalPosition } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
 import { WindowUtils } from "@/lib/window.utils";
 
 import { ThemeContext } from "@/contexts/theme";
 import { NavigatorContext } from "@/contexts/navigator";
-import { TitleContext } from "@/contexts/title";
 import { I18nContext } from "@/contexts/i18n";
 import { lifecycle } from "@/lifecycle";
 import SettingsDialog from "@/components/framework/SettingsDialog";
 import AboutDialog from "@/components/framework/AboutDialog";
+import MusicShell from "@/components/music/MusicShell";
 import { SettingsDialogContext } from "@/contexts/settings";
 import { createLogger } from "@/lib/logger";
 
 const log = createLogger("App");
 
-const Home = lazy(() => import("@/views/Home"));
+const MusicHome = lazy(() => import("@/views/music/Home"));
+const NowPlaying = lazy(() => import("@/views/music/NowPlaying"));
+const MusicLibrary = lazy(() => import("@/views/music/Library"));
+const MusicPlaylists = lazy(() => import("@/views/music/Playlists"));
+const MusicQueue = lazy(() => import("@/views/music/Queue"));
+const MusicDownloads = lazy(() => import("@/views/music/Downloads"));
+const MusicSettings = lazy(() => import("@/views/music/Settings"));
+const MusicDetail = lazy(() => import("@/views/music/Detail"));
 const Software = lazy(() => import("@/views/Software"));
 const Framework = lazy(() => import("@/views/Framework"));
 const TrayMenu = lazy(() => import("@/views/TrayMenu"));
@@ -54,14 +67,9 @@ function App() {
   /* Navigator */
   const navigate = useNavigate();
   /* Theme */
-  const [theme, setThemeMode] = useTheme({
+  const { theme, mode, palette, setThemeMode, setPalette } = useTheme({
     localStorageKey: "theme-mode",
   });
-  /* Title */
-  const [title, setTitle] = useLocalStorageState("app-title", {
-    defaultValue: t("Titlebar.default.title"),
-  });
-
   /* Detect current window */
   const currentLabel = getCurrentWindow().label;
 
@@ -130,10 +138,9 @@ function App() {
     [lang, t, setLanguage]
   );
   const themeValue = useMemo(
-    () => ({ theme, setThemeMode }),
-    [theme, setThemeMode]
+    () => ({ theme, mode, palette, setThemeMode, setPalette }),
+    [theme, mode, palette, setThemeMode, setPalette]
   );
-  const titleValue = useMemo(() => ({ title, setTitle }), [title, setTitle]);
   const navigatorValue = useMemo(() => ({ navigator: navigate }), [navigate]);
   const settingsValue = useMemo(
     () => ({ openSettings, openAbout }),
@@ -157,32 +164,55 @@ function App() {
       <SettingsDialogContext.Provider value={settingsValue}>
         <I18nContext.Provider value={i18nValue}>
           <ThemeContext.Provider value={themeValue}>
-            <TitleContext.Provider value={titleValue}>
-              <NavigatorContext.Provider value={navigatorValue}>
-                <main id="app-main" className="app-shell">
-                  <Titlebar />
-                  <CommandDialog />
+            <NavigatorContext.Provider value={navigatorValue}>
+              <main id="app-main" className="app-shell">
+                <Titlebar />
+                <CommandDialog />
 
-                  <div id="container" className="app-body">
-                    <ScrollArea className="h-[calc(100vh-2rem)] w-full">
-                      <Suspense fallback={null}>
-                        <Routes>
-                          <Route path="/" index element={<Home />} />
-                          <Route path="/software" element={<Software />} />
-                          <Route path="/framework" element={<Framework />} />
-                        </Routes>
-                      </Suspense>
-                    </ScrollArea>
-                  </div>
-                </main>
-                <SettingsDialog
-                  open={settingsOpen}
-                  onOpenChange={setSettingsOpen}
-                />
-                <AboutDialog open={aboutOpen} onOpenChange={setAboutOpen} />
-                <Toaster richColors theme={theme} position="bottom-right" />
-              </NavigatorContext.Provider>
-            </TitleContext.Provider>
+                <MusicShell>
+                  <Suspense fallback={null}>
+                    <Routes>
+                      <Route path="/" index element={<MusicHome />} />
+                      <Route
+                        path="/search"
+                        element={<Navigate to="/" replace />}
+                      />
+                      <Route path="/now-playing" element={<NowPlaying />} />
+                      <Route
+                        path="/track/:source/:nativeId"
+                        element={<MusicDetail kind="track" />}
+                      />
+                      <Route
+                        path="/artist/:source/:nativeId"
+                        element={<MusicDetail kind="artist" />}
+                      />
+                      <Route
+                        path="/album/:source/:nativeId"
+                        element={<MusicDetail kind="album" />}
+                      />
+                      <Route
+                        path="/playlist/:source/:nativeId"
+                        element={<MusicDetail kind="playlist" />}
+                      />
+                      <Route path="/library" element={<MusicLibrary />} />
+                      <Route path="/playlists" element={<MusicPlaylists />} />
+                      <Route path="/queue" element={<MusicQueue />} />
+                      <Route path="/downloads" element={<MusicDownloads />} />
+                      <Route path="/settings" element={<MusicSettings />} />
+                      <Route path="/software" element={<Software />} />
+                      <Route path="/framework" element={<Framework />} />
+                      <Route path="*" element={<MusicHome />} />
+                    </Routes>
+                  </Suspense>
+                </MusicShell>
+              </main>
+              <SettingsDialog
+                open={settingsOpen}
+                onOpenChange={setSettingsOpen}
+              />
+              <AboutDialog open={aboutOpen} onOpenChange={setAboutOpen} />
+              <Toaster richColors theme={theme} position="bottom-right" />
+            </NavigatorContext.Provider>
           </ThemeContext.Provider>
         </I18nContext.Provider>
       </SettingsDialogContext.Provider>

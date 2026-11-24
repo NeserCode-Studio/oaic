@@ -1,26 +1,36 @@
-import { TitleContext } from "@/contexts/title";
+import { ThemeContext } from "@/contexts/theme";
 import { useLocalStorageState } from "ahooks";
 import { useContext, useMemo, useState } from "react";
 import { useI18n, useToast } from "@/composables";
 import {
-  SettingInputItem,
+  SettingItemGroup,
   SettingOptionalItem,
   SettingSelectItem,
 } from "@/components/SettingItems";
+import NeteaseLoginSetting from "@/components/accounts/NeteaseLoginSetting";
+import LogSettings from "@/components/diagnostics/LogSettings";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import {
   CheckCircle2,
+  Check,
   ChevronRight,
   Clock,
   History,
   Search,
+  ScrollText,
   Settings2,
+  Monitor,
+  Moon,
+  Sun,
   Trash2,
 } from "lucide-react";
 
-import type { SettingSelectItemItem } from "@/shared";
+import type { SettingSelectItemItem, ThemeMode, ThemePalette } from "@/shared";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { Tooltip } from "@/components/framework/Tooltip";
+import { cn } from "@/lib/utils";
 
 /** 设置项索引：供搜索与「最近修改」跳转使用 */
 interface SettingIndexItem {
@@ -32,10 +42,16 @@ interface SettingIndexItem {
 
 const SETTING_INDEX: SettingIndexItem[] = [
   {
-    id: "title",
+    id: "theme-mode",
     group: "general",
-    labelKey: "Settings.items.title.title",
-    keywords: ["title", "window", "标题", "窗口"],
+    labelKey: "Settings.items.theme.mode.title",
+    keywords: ["theme", "mode", "system", "主题", "外观", "深色"],
+  },
+  {
+    id: "theme-palette",
+    group: "general",
+    labelKey: "Settings.items.theme.palette.title",
+    keywords: ["palette", "color", "主题", "配色", "颜色"],
   },
   {
     id: "lang",
@@ -49,6 +65,18 @@ const SETTING_INDEX: SettingIndexItem[] = [
     labelKey: "Settings.items.auto-complete.title",
     keywords: ["auto", "complete", "自动补全", "补全"],
   },
+  {
+    id: "netease-login",
+    group: "general",
+    labelKey: "Settings.items.netease-login.title",
+    keywords: ["netease", "music", "login", "网易云", "音乐", "登录"],
+  },
+  {
+    id: "log-level",
+    group: "diagnostics",
+    labelKey: "Settings.items.log-level.title",
+    keywords: ["log", "diagnostics", "日志", "诊断", "级别"],
+  },
 ];
 
 interface ChangedRecord {
@@ -60,9 +88,38 @@ interface ChangedRecord {
 
 const MAX_HISTORY = 8;
 
+const THEME_MODES: {
+  value: ThemeMode;
+  labelKey: string;
+  icon: typeof Monitor;
+}[] = [
+  {
+    value: "system",
+    labelKey: "Settings.items.theme.mode.system",
+    icon: Monitor,
+  },
+  {
+    value: "light",
+    labelKey: "Settings.items.theme.mode.light",
+    icon: Sun,
+  },
+  {
+    value: "dark",
+    labelKey: "Settings.items.theme.mode.dark",
+    icon: Moon,
+  },
+];
+
+const THEME_PALETTES: { value: ThemePalette; labelKey: string }[] = [
+  { value: "neutral", labelKey: "Settings.items.theme.palette.neutral" },
+  { value: "ember", labelKey: "Settings.items.theme.palette.ember" },
+  { value: "jade", labelKey: "Settings.items.theme.palette.jade" },
+  { value: "aurora", labelKey: "Settings.items.theme.palette.aurora" },
+];
+
 export default function Settings() {
   const { t, setLang, lang } = useI18n();
-  const { title, setTitle } = useContext(TitleContext);
+  const { mode, palette, setThemeMode, setPalette } = useContext(ThemeContext);
   const [autoComplete, setAutoComplete] = useLocalStorageState(
     "use-auto-complete",
     {
@@ -134,15 +191,6 @@ export default function Settings() {
     setQuery("");
   };
 
-  /* setting title item */
-  const titleAction = (data: FormData) => {
-    if (!data || !data.get("input") || data.get("input") === title)
-      return error("Settings.items.title.error");
-    setTitle(data.get("input") as string);
-    recordChange("title", "Settings.items.title.title");
-    success("Settings.items.title.success");
-  };
-
   /* setting lang item */
   const langItems: SettingSelectItemItem[] = [
     {
@@ -173,7 +221,7 @@ export default function Settings() {
   return (
     <div className="view-settings">
       <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-        <TabsList className="w-full justify-start gap-1 rounded-xl bg-muted/50 p-1">
+        <TabsList className="bg-muted/50 w-full justify-start gap-1 rounded-xl p-1">
           <TabsTrigger value="search" className="flex-none gap-1.5 rounded-lg">
             <Search className="icon-md" />
             {t("Settings.tabs.search")}
@@ -182,15 +230,20 @@ export default function Settings() {
             <Settings2 className="icon-md" />
             {t("Settings.tabs.general")}
           </TabsTrigger>
+          <TabsTrigger
+            value="diagnostics"
+            className="flex-none gap-1.5 rounded-lg"
+          >
+            <ScrollText className="icon-md" />
+            {t("Settings.tabs.diagnostics")}
+          </TabsTrigger>
         </TabsList>
 
         <TabsContent value="search" className="mt-5">
           <div className="stack-5">
-            <p className="text-muted-sm">
-              {t("Settings.search.description")}
-            </p>
+            <p className="text-muted-sm">{t("Settings.search.description")}</p>
             <div className="relative">
-              <Search className="pointer-events-none absolute left-3 top-1/2 icon-md -translate-y-1/2 text-muted-foreground" />
+              <Search className="icon-md text-muted-foreground pointer-events-none absolute top-1/2 left-3 -translate-y-1/2" />
               <Input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
@@ -198,7 +251,7 @@ export default function Settings() {
                   if (e.key === "Enter") recordSearch(query);
                 }}
                 placeholder={t("Settings.search.placeholder")}
-                className="h-10 rounded-lg bg-muted/40 pl-9"
+                className="bg-muted/40 h-10 rounded-lg pl-9"
               />
             </div>
 
@@ -213,15 +266,15 @@ export default function Settings() {
                         recordSearch(query);
                         jumpTo(r.group);
                       }}
-                      className="group flex items-center gap-2 rounded-lg border border-transparent px-3 py-2 text-left text-sm transition-colors hover:border-border hover:bg-accent/50 hover:text-accent-foreground"
+                      className="group hover:border-border hover:bg-accent/50 hover:text-accent-foreground flex items-center gap-2 rounded-lg border border-transparent px-3 py-2 text-left text-sm transition-colors"
                     >
                       <Search className="icon-action" />
                       <span className="truncate">{t(r.labelKey)}</span>
-                      <ChevronRight className="ml-auto icon-sm shrink-0 text-muted-foreground/50 transition-transform group-hover:translate-x-0.5" />
+                      <ChevronRight className="icon-sm text-muted-foreground/50 ml-auto shrink-0 transition-transform group-hover:translate-x-0.5" />
                     </button>
                   ))
                 ) : (
-                  <div className="rounded-lg border border-dashed border-border px-3 py-6 text-center text-muted-sm">
+                  <div className="border-border text-muted-sm rounded-lg border border-dashed px-3 py-6 text-center">
                     {t("Settings.search.empty")}
                   </div>
                 )}
@@ -242,7 +295,7 @@ export default function Settings() {
                               key={s}
                               type="button"
                               onClick={() => setQuery(s)}
-                              className="rounded-full border border-border/60 bg-muted/60 px-2.5 py-1 text-xs transition-colors hover:border-primary/40 hover:bg-accent hover:text-accent-foreground"
+                              className="border-border/60 bg-muted/60 hover:border-primary/40 hover:bg-accent hover:text-accent-foreground rounded-full border px-2.5 py-1 text-xs transition-colors"
                             >
                               {s}
                             </button>
@@ -263,7 +316,7 @@ export default function Settings() {
                               key={r.id}
                               type="button"
                               onClick={() => jumpTo(r.group)}
-                              className="group flex items-center gap-2 rounded-lg px-3 py-2 text-left text-sm transition-colors hover:bg-accent/50 hover:text-accent-foreground"
+                              className="group hover:bg-accent/50 hover:text-accent-foreground flex items-center gap-2 rounded-lg px-3 py-2 text-left text-sm transition-colors"
                             >
                               <CheckCircle2 className="icon-action" />
                               <span className="truncate">{r.label}</span>
@@ -278,15 +331,15 @@ export default function Settings() {
                       variant="ghost"
                       size="sm"
                       onClick={clearHistory}
-                      className="self-start text-muted-foreground"
+                      className="text-muted-foreground self-start"
                     >
                       <Trash2 className="icon-md" />
                       {t("Settings.search.clear")}
                     </Button>
                   </>
                 ) : (
-                  <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed border-border px-3 py-10 text-center">
-                    <Search className="h-5 w-5 text-muted-foreground/60" />
+                  <div className="border-border flex flex-col items-center gap-2 rounded-lg border border-dashed px-3 py-10 text-center">
+                    <Search className="text-muted-foreground/60 h-5 w-5" />
                     <p className="text-muted-sm">
                       {t("Settings.search.noHistory")}
                     </p>
@@ -299,18 +352,89 @@ export default function Settings() {
 
         <TabsContent value="general" className="mt-5">
           <div className="flex flex-col gap-4">
-            <p className="text-muted-sm">
-              {t("Settings.general.description")}
-            </p>
-            <SettingInputItem
-              type="text"
-              value={title ?? ""}
-              placeholder={t("Settings.items.title.placeholder")}
-              onItemSubmit={titleAction}
-              title={t("Settings.items.title.title")}
-              description={t("Settings.items.title.description")}
-              autoComplete={autoComplete}
-            />
+            <p className="text-muted-sm">{t("Settings.general.description")}</p>
+            <SettingItemGroup title={t("Settings.groups.appearance.title")}>
+              <div className="flex items-center justify-between gap-4 max-[560px]:flex-col max-[560px]:items-start">
+                <div className="stack-1">
+                  <p className="text-sm font-medium">
+                    {t("Settings.items.theme.mode.title")}
+                  </p>
+                  <p className="text-muted-xs">
+                    {t("Settings.items.theme.mode.description")}
+                  </p>
+                </div>
+                <ToggleGroup
+                  type="single"
+                  variant="outline"
+                  size="sm"
+                  value={mode}
+                  onValueChange={(value) => {
+                    if (!value) return;
+                    setThemeMode(value as ThemeMode);
+                    recordChange(
+                      "theme-mode",
+                      "Settings.items.theme.mode.title"
+                    );
+                  }}
+                  aria-label={t("Settings.items.theme.mode.title")}
+                >
+                  {THEME_MODES.map((item) => (
+                    <ToggleGroupItem
+                      key={item.value}
+                      value={item.value}
+                      aria-label={t(item.labelKey)}
+                    >
+                      <item.icon className="size-4" />
+                      <span>{t(item.labelKey)}</span>
+                    </ToggleGroupItem>
+                  ))}
+                </ToggleGroup>
+              </div>
+              <div className="flex items-center justify-between gap-4">
+                <div className="stack-1">
+                  <p className="text-sm font-medium">
+                    {t("Settings.items.theme.palette.title")}
+                  </p>
+                  <p className="text-muted-xs">
+                    {t("Settings.items.theme.palette.description")}
+                  </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  {THEME_PALETTES.map((item) => {
+                    const selected = palette === item.value;
+                    return (
+                      <Tooltip key={item.value} content={t(item.labelKey)}>
+                        <button
+                          type="button"
+                          aria-label={t(item.labelKey)}
+                          aria-pressed={selected}
+                          onClick={() => {
+                            setPalette(item.value);
+                            recordChange(
+                              "theme-palette",
+                              "Settings.items.theme.palette.title"
+                            );
+                          }}
+                          className={cn(
+                            "bg-background focus-visible:ring-ring flex size-8 items-center justify-center rounded-md border-2 border-transparent text-white transition-colors outline-none focus-visible:ring-2 focus-visible:ring-offset-2",
+                            selected && "border-ring"
+                          )}
+                        >
+                          <span
+                            className={cn(
+                              "flex size-5 items-center justify-center rounded-sm",
+                              `theme-swatch-${item.value}`
+                            )}
+                          >
+                            {selected && <Check className="size-3.5" />}
+                          </span>
+                        </button>
+                      </Tooltip>
+                    );
+                  })}
+                </div>
+              </div>
+            </SettingItemGroup>
             <SettingSelectItem
               items={langItems}
               value={langItems.find((i) => i.value === lang)}
@@ -328,7 +452,18 @@ export default function Settings() {
               title={t("Settings.items.auto-complete.title")}
               description={t("Settings.items.auto-complete.description")}
             />
+            <SettingItemGroup title={t("Settings.groups.accounts.title")}>
+              <NeteaseLoginSetting />
+            </SettingItemGroup>
           </div>
+        </TabsContent>
+
+        <TabsContent value="diagnostics" className="mt-5">
+          <LogSettings
+            onLogLevelChange={() =>
+              recordChange("log-level", "Settings.items.log-level.title")
+            }
+          />
         </TabsContent>
       </Tabs>
     </div>

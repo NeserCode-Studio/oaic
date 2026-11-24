@@ -8,8 +8,9 @@
  * 4. 支持子 logger 派生，模块内可批量降级或单独静音。
  */
 
-/** 日志级别，数值越大越严重 */
-export type LogLevel = "debug" | "info" | "warn" | "error";
+import type { LogLevel } from "@/shared";
+
+export type { LogLevel } from "@/shared";
 
 const LEVEL_ORDER: Record<LogLevel, number> = {
   debug: 10,
@@ -61,9 +62,11 @@ export function setLogLevel(level: LogLevel | undefined): void {
 
 /** 当前生效的最低级别 */
 export function getLogLevel(): LogLevel {
-  return (Object.keys(LEVEL_ORDER) as LogLevel[]).find(
-    (k) => LEVEL_ORDER[k] === threshold
-  ) ?? "debug";
+  return (
+    (Object.keys(LEVEL_ORDER) as LogLevel[]).find(
+      (k) => LEVEL_ORDER[k] === threshold
+    ) ?? "debug"
+  );
 }
 
 function emit(level: LogLevel, scope: string, args: unknown[]): void {

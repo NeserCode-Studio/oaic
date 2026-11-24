@@ -39,7 +39,7 @@ fn main() {
 
     record_key_evidence(&recorder, &key_response);
 
-    let login_url = QrLoginClient::login_qr_url(key);
+    let login_url = client.login_qr_url(key);
     let svg = QrLoginClient::qr_svg(&login_url).unwrap_or_else(|error| {
         eprintln!("cannot render QR code: {error}");
         process::exit(1);
@@ -92,6 +92,13 @@ fn main() {
                 );
                 return;
             }
+            8821 => {
+                if should_record {
+                    record_check_evidence(&recorder, &check);
+                }
+                println!("behavior verification required; polling stopped without opening the invalid redirect");
+                return;
+            }
             other => {
                 let message = check.body["message"].as_str().unwrap_or("no message");
                 println!("unexpected code {other}: {message}");
@@ -115,9 +122,9 @@ fn record_key_evidence(recorder: &EvidenceRecorder, response: &ApiResponse) {
         REFERENCE_REVISION,
     )
     .request(
-        "/api/login/qrcode/unikey",
+        "/eapi/login/qrcode/unikey",
         serde_json::json!({}),
-        serde_json::json!({ "type": 3 }),
+        serde_json::json!({ "params": "redacted-before-capture" }),
         request_headers(),
     )
     .response(
@@ -145,9 +152,9 @@ fn record_check_evidence(recorder: &EvidenceRecorder, response: &ApiResponse) {
         REFERENCE_REVISION,
     )
     .request(
-        "/api/login/qrcode/client/login",
+        "/eapi/login/qrcode/client/login",
         serde_json::json!({}),
-        serde_json::json!({ "key": "redacted-before-capture", "type": 3 }),
+        serde_json::json!({ "params": "redacted-before-capture" }),
         request_headers(),
     )
     .response(
@@ -161,17 +168,19 @@ fn record_check_evidence(recorder: &EvidenceRecorder, response: &ApiResponse) {
         raw.error_code = Some(format!("QR_{code}"));
     }
 
-    record_evidence(
-        recorder,
-        raw,
-        &format!("QR login polling returned status {code}; cookie material is redacted."),
-    );
+    let note = if code == 8821 {
+        "EAPI QR login returned behavior-verification code 8821 and polling stopped without opening the known-invalid redirect or automatically retrying. Cookies, tokens, signatures, captcha identifiers, and QR material are redacted."
+        .to_string()
+    } else {
+        format!("QR login polling returned status {code}; cookie material is redacted.")
+    };
+    record_evidence(recorder, raw, &note);
 }
 
 fn request_headers() -> serde_json::Value {
     serde_json::json!({
-        "Referer": "https://music.163.com",
-        "User-Agent": "Mozilla/5.0"
+        "User-Agent": "NeteaseMusic 9.0.90/5038 (iPhone; iOS 16.2; zh_CN)",
+        "Cookie": "redacted-before-capture"
     })
 }
 

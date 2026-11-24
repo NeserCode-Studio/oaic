@@ -2,8 +2,29 @@ use std::time::Duration;
 
 use serde_json::Value;
 
+mod async_util;
+pub mod catalog;
+pub(crate) mod lyrics;
+pub mod media;
+pub mod media_fetch;
 pub mod netease;
+pub mod provider;
 pub mod qq;
+pub mod registry;
+#[cfg(test)]
+mod test_support;
+
+pub use async_util::CancellationToken;
+pub use catalog::{
+    next_request_id, AggregateSearchResult, CatalogService, CoverImage, ProviderSearchOutcome,
+};
+pub use media::{MediaResolutionRequest, MediaResolutionService, ResolvedMedia};
+pub use provider::{
+    AlbumDetail, ArtistDetail, MusicProvider, Page, PageRequest, PlaylistDetail,
+    ProviderCapabilities, ProviderCapability, ProviderFuture, SearchKind, SearchRequest,
+    SearchResults,
+};
+pub use registry::{ProviderDescriptor, ProviderRegistry};
 
 #[derive(Debug, Clone)]
 pub struct ApiResponse {
@@ -30,15 +51,22 @@ pub(crate) fn parse_response(
 }
 
 pub(crate) fn response_headers(response: &reqwest::blocking::Response) -> Value {
-    let headers = response
-        .headers()
-        .iter()
-        .map(|(name, value)| {
-            (
-                name.to_string(),
-                Value::String(value.to_str().unwrap_or_default().to_string()),
-            )
-        })
-        .collect::<serde_json::Map<_, _>>();
+    let mut headers = serde_json::Map::new();
+    for (name, value) in response.headers() {
+        let name = name.to_string();
+        let value = Value::String(value.to_str().unwrap_or_default().to_string());
+        match headers.remove(&name) {
+            Some(Value::Array(mut values)) => {
+                values.push(value);
+                headers.insert(name, Value::Array(values));
+            }
+            Some(previous) => {
+                headers.insert(name, Value::Array(vec![previous, value]));
+            }
+            None => {
+                headers.insert(name, value);
+            }
+        }
+    }
     Value::Object(headers)
 }

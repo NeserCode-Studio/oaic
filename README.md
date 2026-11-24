@@ -1,10 +1,12 @@
 <div align="center">
 
-# app-template
+# oaic
 
-**Tauri 2 + React 19 桌面应用开发模板**
+**自用 Windows 聚合音乐客户端，当前处于开发阶段**
 
-开箱即用的桌面应用骨架 —— 窗口管理、系统托盘、命令面板、设置中心、多语言、主题切换，一次配好，直接写业务。
+基于 Tauri 2 + React 19 + Rust，聚合网易云音乐与 QQ 音乐。播放、账号凭据、业务存储和网络协议由 Rust 承担。
+
+M1 已完成验收，M2 编码完成并等待里程碑复验：双平台聚合搜索、四类详情页、虚拟列表、Rust 封面与歌词缓存已接入，歌曲详情的原文、翻译和罗马音已完成实机确认。M3 播放核心正在推进，媒体地址解析与受限抓取已在 Rust 侧落地，解码播放与正在播放歌词效果仍在后续任务中接入。
 
 [![Tauri](https://img.shields.io/badge/Tauri-2-blue?style=flat-round&logo=tauri&logoColor=white)](https://tauri.app)
 [![React](https://img.shields.io/badge/React-19-61DAFB?style=flat-round&logo=react&logoColor=black)](https://react.dev)
@@ -18,17 +20,21 @@
 
 ## 特性
 
-| | |
-| --- | --- |
-| **双窗口架构** | 主窗口 + 托盘弹窗，同一 bundle 按窗口标签分流 |
-| **无边框标题栏** | Windows 风格原生菜单（转到 / 编辑 / 帮助），标题栏可拖拽 |
-| **系统托盘** | 托盘图标 + 自绘弹出菜单，左键显隐主窗口、右键唤出菜单 |
-| **命令面板** | `⌘K` / `Ctrl+K` 唤起，支持模糊搜索与快捷键提示 |
-| **设置中心** | 通用设置项组件（输入框 / 下拉 / 开关），内置搜索与修改记录 |
-| **主题切换** | 亮色 / 暗色，跟随系统，用户手动选择后不再自动跟随 |
-| **国际化** | 中英双语，语言可运行时切换 |
-| **生命周期钩子** | 阶段化的启动 / 挂载 / 就绪钩子，业务初始化有明确落点 |
-| **跨窗口通信** | Rust ↔ 前端双向事件通道，托盘可直接唤起主窗口功能 |
+|                  |                                                                 |
+| ---------------- | --------------------------------------------------------------- |
+| **双窗口架构**   | 主窗口 + 托盘弹窗，同一 bundle 按窗口标签分流                   |
+| **音乐工作区**   | 聚合搜索、四类详情、虚拟列表、懒加载封面、播放器空态与队列 HoverCard |
+| **歌词视图**     | 翻译与罗马音开关、时间偏移、虚拟列表；播放同步等待 M3 事件源         |
+| **无边框标题栏** | Windows 风格原生菜单（转到 / 编辑 / 帮助），标题栏可拖拽        |
+| **系统托盘**     | 托盘图标 + 自绘弹出菜单，左键显隐主窗口、右键唤出菜单           |
+| **命令面板**     | `⌘K` / `Ctrl+K` 唤起，支持模糊搜索与快捷键提示                  |
+| **设置中心**     | 通用设置与诊断页，内置搜索与修改记录                            |
+| **主题切换**     | 系统 / 亮色 / 暗色，独立支持中性、暖红、青绿、蓝紫配色          |
+| **账号与诊断**   | 网易云二维码/短信命令式登录、DPAPI 会话、日志级别与只读日志查看 |
+| **业务存储**     | `rusqlite` 版本化事务迁移、迁移校验、外键与 WAL                 |
+| **国际化**       | 中英双语，语言可运行时切换                                      |
+| **生命周期钩子** | 阶段化的启动 / 挂载 / 就绪钩子，业务初始化有明确落点            |
+| **跨窗口通信**   | Rust ↔ 前端双向事件通道，托盘可直接唤起主窗口功能               |
 
 技术底座：**Tauri 2** · **React 19** · **TypeScript** · **Tailwind CSS 4** · **shadcn/ui** · **Radix UI** · **Rust**
 
@@ -62,12 +68,12 @@ pnpm build           # 仅构建前端
 
 ### 其他命令
 
-| 命令 | 说明 |
-| --- | --- |
-| `pnpm dev` | 启动前端开发服务器（端口 8888） |
-| `pnpm preview` | 预览前端构建产物 |
-| `pnpm lint` | ESLint 检查 |
-| `pnpm format` | Prettier 格式化 |
+| 命令           | 说明                            |
+| -------------- | ------------------------------- |
+| `pnpm dev`     | 启动前端开发服务器（端口 8888） |
+| `pnpm preview` | 预览前端构建产物                |
+| `pnpm lint`    | ESLint 检查                     |
+| `pnpm format`  | Prettier 格式化                 |
 
 > 浏览器环境下界面可渲染，但托盘、跨窗口、原生能力不可用 —— 这些需 `pnpm tauri dev` 验证。
 
@@ -83,15 +89,19 @@ src/
 │
 ├── components/
 │   ├── framework/        # 框架组件
-│   │   ├── Titlebar*         # 无边框标题栏
-│   │   ├── CommandDialog     # 命令面板
-│   │   ├── SettingsDialog    # 设置弹窗
-│   │   ├── AboutDialog       # 关于弹窗
+│   │   ├── Titlebar*     # 无边框标题栏
+│   │   ├── CommandDialog # 命令面板
+│   │   ├── SettingsDialog# 设置弹窗
+│   │   ├── AboutDialog   # 关于弹窗
 │   │   └── Tooltip
+│   ├── music/            # 音乐导航、播放器、队列和搜索控件
+│   ├── accounts/         # 账号登录与状态
+│   ├── diagnostics/      # 日志设置和只读诊断
 │   └── ui/               # shadcn/ui 组件库
 │
 ├── views/                # 页面
-│   ├── Home / Software / Framework
+│   ├── music/            # 首页、正在播放、曲库、歌单、队列、下载、设置
+│   ├── Software / Framework
 │   └── TrayMenu          # 托盘菜单
 │
 ├── composables/          # 业务 Hook
@@ -113,7 +123,14 @@ src/
 src-tauri/
 ├── tauri.conf.json       # 窗口与打包配置
 ├── capabilities/         # 权限白名单
-└── src/lib.rs            # 托盘与 Rust 命令
+└── src/
+    ├── lib.rs            # 托盘、应用装配与 Rust 命令
+    ├── commands/         # 窄命令边界与结构化错误
+    ├── domain/           # 统一音乐模型和事件 DTO
+    ├── diagnostics/      # 结构化日志与脱敏
+    ├── providers/        # 网易云音乐、QQ 音乐协议
+    ├── security/         # DPAPI 会话库
+    └── storage/          # SQLite 连接与版本化迁移
 ```
 
 ---
@@ -124,10 +141,10 @@ src-tauri/
 
 配置了两个窗口，**同一份前端代码按窗口标签分流**：
 
-| 窗口 | 用途 |
-| --- | --- |
+| 窗口   | 用途                                   |
+| ------ | -------------------------------------- |
 | `main` | 主界面：无边框、可拖拽标题栏、路由内容 |
-| `tray` | 托盘弹出菜单：独立小窗、失焦自动隐藏 |
+| `tray` | 托盘弹出菜单：独立小窗、失焦自动隐藏   |
 
 托盘右键 → Rust 侧发出定位事件 → 主窗口计算坐标后弹出托盘菜单；托盘菜单中的操作通过事件反向通知主窗口。
 
@@ -143,23 +160,23 @@ mount（React 挂载完成） → ready（应用就绪）
 
 内置两个阶段对应两个真实触发点（均在 `App.tsx` 的挂载 effect 内按序触发）：
 
-| 阶段 | 时机 | 典型用途 |
-| --- | --- | --- |
-| `mount` | React 挂载完成 | 注册全局事件监听、启动定时任务 |
-| `ready` | 挂载完成后 | 需要窗口就绪才能执行的动作（聚焦、置前） |
+| 阶段    | 时机           | 典型用途                                 |
+| ------- | -------------- | ---------------------------------------- |
+| `mount` | React 挂载完成 | 注册全局事件监听、启动定时任务           |
+| `ready` | 挂载完成后     | 需要窗口就绪才能执行的动作（聚焦、置前） |
 
 需要扩展时，在 `src/lifecycle/types.ts` 的 `LifecycleStage` 联合类型里加阶段，并在合适位置补上 `lifecycle.fire(...)`，`register` / `fire` 的实现无需改动。
 
 ### 状态与持久化
 
 - 全局状态用 React Context，value 统一经 `useMemo` 固定引用，避免无关状态引发全量重渲染
-- 用户偏好（主题、语言、标题、置顶状态等）持久化到 `localStorage`
+- 轻量界面偏好（主题、语言、置顶状态等）持久化到 `localStorage`；账号、业务数据和日志设置由 Rust 管理
 - 弹窗开关状态集中在根组件，通过 Context 下发
 
 ### 主题机制
 
-- CSS 变量驱动，所有颜色集中在 `App.css` 定义，亮/暗两套令牌
-- 首次启动跟随系统；用户手动切换后不再自动跟随
+- CSS 变量驱动，所有颜色集中在 `App.css` 定义
+- 模式与配色独立：模式可跟随系统，四种配色均提供亮暗令牌
 - 切换无闪烁，状态与 DOM 始终一致
 
 ### 国际化
@@ -195,12 +212,7 @@ log.error("failed", error);
 - **开发环境**输出全部级别；**生产构建**默认只保留 `warn` / `error`
 - 支持子 logger：`log.child("Sub")` → `[MyModule/Sub:info]`
 
-运行时切换级别（无需重新构建），在控制台执行：
-
-```js
-localStorage.setItem("app-log-level", "debug"); // 打开全部
-localStorage.removeItem("app-log-level");        // 恢复默认
-```
+运行时级别可在“设置 → 诊断”修改，会同步到前端控制台和 Rust 文件日志。同页提供只读日志过滤与刷新；账号 Cookie、手机号、验证码和签名 URL 不得进入日志。
 
 ---
 
@@ -225,3 +237,7 @@ Tauri 采用权限白名单机制。新增原生能力时，在 `src-tauri/capab
 ## 许可
 
 [MIT](LICENSE)
+
+界面默认字体为华为 **HarmonyOS Sans SC**，使用官方未修改的 Regular、Medium、Bold 字体文件。来源：
+<https://developer.huawei.com/images/download/general/HarmonyOS-Sans.zip>；字体许可证保留在
+`public/fonts/harmonyos-sans-sc/LICENSE.txt`，应用“关于”弹窗中包含使用声明。

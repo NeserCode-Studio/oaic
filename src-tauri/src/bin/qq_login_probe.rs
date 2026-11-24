@@ -6,15 +6,22 @@ use app_template_lib::{
         store::EvidenceStore,
     },
     providers::{
-        qq::{decode_data_image, QqLoginClient, SignedApiResponse},
+        qq::{decode_data_image, session_from_login_response, QqLoginClient, SignedApiResponse},
         ApiResponse,
     },
+    security::session::AccountSessionStore,
 };
 use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 
 const REFERENCE_REVISION: &str = "next-d05420b+qr-login-reference";
 
 fn main() {
+    let persist = env::args().any(|arg| arg == "--persist");
+    let poll = env::args().any(|arg| arg == "--poll");
+    if persist && !poll {
+        eprintln!("--persist requires --poll");
+        process::exit(2);
+    }
     let client = QqLoginClient::new();
     let result = client.create_qr_code().unwrap_or_else(|error| {
         eprintln!("create QQ QR code failed: {error}");
@@ -56,15 +63,15 @@ fn main() {
         path.display(),
         expires_in
     );
-    if env::args().any(|arg| arg == "--poll") {
+    if poll {
         open_qr_file(&path);
-        poll_login(&client, qr_id);
+        poll_login(&client, qr_id, persist);
     } else {
         println!("Run with --poll to wait for scan confirmation.");
     }
 }
 
-fn poll_login(client: &QqLoginClient, qr_id: &str) {
+fn poll_login(client: &QqLoginClient, qr_id: &str, persist: bool) {
     let mut recorded_events = BTreeSet::new();
     let mut last_msg_id = 0_u64;
     for _ in 0..15 {
@@ -110,7 +117,7 @@ fn poll_login(client: &QqLoginClient, qr_id: &str) {
                 "scanned" => println!("scanned; waiting for confirmation..."),
                 "cookies" => {
                     println!("login cookies received; exchanging for a music session...");
-                    exchange_login(client, &payload);
+                    exchange_login(client, &payload, persist);
                     return;
                 }
                 "canceled" => {
@@ -129,7 +136,7 @@ fn poll_login(client: &QqLoginClient, qr_id: &str) {
     process::exit(2);
 }
 
-fn exchange_login(client: &QqLoginClient, payload: &serde_json::Value) {
+fn exchange_login(client: &QqLoginClient, payload: &serde_json::Value, persist: bool) {
     let cookies = &payload["cookies"];
     let music_id = cookie_value(cookies, "qqmusic_uin");
     let qr_code_id = cookie_value(cookies, "qrcode_id");
@@ -154,7 +161,29 @@ fn exchange_login(client: &QqLoginClient, payload: &serde_json::Value) {
     let succeeded = outer_code == 0 && inner_code == 0 && !music_key.is_empty();
     record_exchange_evidence(&result, succeeded, outer_code, inner_code);
     if succeeded {
-        println!("QQ QR login succeeded; session credentials were not printed or persisted.");
+        if persist {
+            let saved_at_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as u64;
+            let session =
+                session_from_login_response(response, saved_at_ms).unwrap_or_else(|error| {
+                    eprintln!("cannot map QQ account session: {error}");
+                    process::exit(2);
+                });
+            let store = AccountSessionStore::new(project_root().join(".agent/session-vault"))
+                .unwrap_or_else(|error| {
+                    eprintln!("cannot open QQ session vault: {error}");
+                    process::exit(1);
+                });
+            store.save(&session).unwrap_or_else(|error| {
+                eprintln!("cannot save QQ account session: {error}");
+                process::exit(1);
+            });
+            println!("QQ QR login succeeded; the session was saved in the DPAPI vault.");
+        } else {
+            println!("QQ QR login succeeded; session credentials were not printed or persisted.");
+        }
     } else {
         eprintln!("QQ Login exchange returned codes {outer_code}/{inner_code}");
         process::exit(2);
@@ -216,7 +245,7 @@ fn record_exchange_evidence(
     );
     raw.signing_inputs = vec!["compact-request-json".to_string(), "zzc-sha1".to_string()];
     raw.error_code = (!succeeded).then(|| format!("QQ_QR_LOGIN_{outer_code}_{inner_code}"));
-    raw.notes = "LoginServer.Login exchange after a real QR cookie event. Temporary QR tokens, musickey, refresh keys, cookies, and account credentials are redacted and not persisted.".to_string();
+    raw.notes = "LoginServer.Login exchange after a real QR cookie event. Temporary QR tokens, musickey, refresh keys, cookies, and account credentials are redacted from evidence. Optional real-session persistence uses the separate DPAPI vault.".to_string();
     if let Err(error) = recorder.record(raw) {
         eprintln!("cannot record evidence: {error}");
     }
@@ -325,7 +354,7 @@ fn record_create_evidence(
     );
     raw.signing_inputs = vec!["compact-request-json".to_string(), "zzc-sha1".to_string()];
     raw.error_code = (!succeeded).then(|| format!("QQ_CREATE_QR_{outer_code}_{inner_code}"));
-    raw.notes = "Direct CreateQRCode probe using the pinned zzc reference algorithm. QR ID, QR payload, signature, cookies, and account material are redacted. Scan confirmation requires separate MQTT evidence.".to_string();
+    raw.notes = "Direct CreateQRCode probe using the pinned zzc reference algorithm. QR ID, QR payload, signature, cookies, and account material are redacted. Scan confirmation uses the verified HTTP long-poll flow.".to_string();
     if let Err(error) = recorder.record(raw) {
         eprintln!("cannot record evidence: {error}");
     }

@@ -1,23 +1,22 @@
-import { useContext, useEffect, useCallback, useRef } from "react";
+import { useEffect, useCallback, useRef } from "react";
 import { getCurrentWindow, PhysicalSize } from "@tauri-apps/api/window";
 
 import { useI18n } from "@/composables";
-import { ThemeContext } from "@/contexts/theme";
 import { WindowUtils } from "@/lib/window.utils";
 
 import { Info, Settings, LogOut } from "lucide-react";
 
 type MenuAction = "about" | "settings" | "quit";
 
-const menuItems: { action: MenuAction; icon: typeof Info; labelKey: string }[] = [
-  { action: "about", icon: Info, labelKey: "Tray.menu.about" },
-  { action: "settings", icon: Settings, labelKey: "Tray.menu.settings" },
-  { action: "quit", icon: LogOut, labelKey: "Tray.menu.quit" },
-];
+const menuItems: { action: MenuAction; icon: typeof Info; labelKey: string }[] =
+  [
+    { action: "about", icon: Info, labelKey: "Tray.menu.about" },
+    { action: "settings", icon: Settings, labelKey: "Tray.menu.settings" },
+    { action: "quit", icon: LogOut, labelKey: "Tray.menu.quit" },
+  ];
 
 export default function TrayMenu() {
   const { t } = useI18n();
-  const { theme } = useContext(ThemeContext);
   const trayWin = useRef(getCurrentWindow());
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -30,7 +29,9 @@ export default function TrayMenu() {
       if (h > 0) win.setSize(new PhysicalSize(220, h));
     }
 
-    const onBlur = () => { win.hide(); };
+    const onBlur = () => {
+      win.hide();
+    };
     window.addEventListener("blur", onBlur);
 
     const unlisten = win.onFocusChanged((focused) => {
@@ -68,10 +69,7 @@ export default function TrayMenu() {
   return (
     <div
       ref={menuRef}
-      className={`w-full select-none ${
-        theme === "dark" ? "bg-[#1e1e1e] text-[#cccccc]" : "bg-white text-[#333333]"
-      }`}
-      style={{ fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" }}
+      className="bg-popover text-popover-foreground w-full select-none"
     >
       <div className="py-1">
         {menuItems.map((item, index) => {
@@ -81,21 +79,13 @@ export default function TrayMenu() {
             <div key={item.action}>
               <button
                 onClick={() => handleAction(item.action)}
-                className={`flex items-center gap-3 w-full px-3 py-2 text-sm transition-colors ${
-                  theme === "dark"
-                    ? "hover:bg-[#264f78] hover:text-white"
-                    : "hover:bg-[#e8f0fe] hover:text-[#1a73e8]"
-                }`}
+                className="hover:bg-accent hover:text-accent-foreground focus-visible:ring-ring flex w-full items-center gap-3 px-3 py-2 text-sm transition-colors focus-visible:ring-2 focus-visible:outline-none"
               >
-                <Icon className="w-4 h-4 shrink-0" />
+                <Icon className="h-4 w-4 shrink-0" />
                 <span>{t(item.labelKey)}</span>
               </button>
               {index === 0 && !isLast && (
-                <div
-                  className={`mx-3 my-1 h-px ${
-                    theme === "dark" ? "bg-[#333333]" : "bg-[#e0e0e0]"
-                  }`}
-                />
+                <div className="bg-border mx-3 my-1 h-px" />
               )}
             </div>
           );

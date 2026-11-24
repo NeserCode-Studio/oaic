@@ -2,13 +2,16 @@ use std::{
     fs, io,
     io::Write,
     path::{Path, PathBuf},
-    sync::atomic::{compiler_fence, Ordering},
 };
 
 #[derive(Debug)]
 pub struct SecretBytes(Vec<u8>);
 
 impl SecretBytes {
+    pub(crate) fn new(bytes: Vec<u8>) -> Self {
+        Self(bytes)
+    }
+
     pub fn as_slice(&self) -> &[u8] {
         &self.0
     }
@@ -16,11 +19,7 @@ impl SecretBytes {
 
 impl Drop for SecretBytes {
     fn drop(&mut self) {
-        for byte in &mut self.0 {
-            // SAFETY: each byte is a valid, uniquely owned mutable location.
-            unsafe { std::ptr::write_volatile(byte, 0) };
-        }
-        compiler_fence(Ordering::SeqCst);
+        super::wipe(&mut self.0);
     }
 }
 

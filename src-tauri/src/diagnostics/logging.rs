@@ -1,28 +1,48 @@
 use std::{
     fs::{self, File, OpenOptions},
-    io::{self, Write},
-    path::PathBuf,
-    sync::Mutex,
+    io::{self, Read, Seek, SeekFrom, Write},
+    path::{Path, PathBuf},
+    sync::{
+        mpsc::{self, SyncSender},
+        Arc, Mutex, RwLock,
+    },
+    thread::{self, JoinHandle},
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-use super::redaction::REDACTION_VERSION;
+use super::redaction::{redact_text, REDACTION_VERSION};
 
 const DEFAULT_RETENTION_DAYS: i64 = 14;
+const MAX_SCAN_RECORDS: usize = 1_000;
+const MAX_READ_BYTES: u64 = 2 * 1024 * 1024;
+const LOG_QUEUE_CAPACITY: usize = 2_048;
 
-#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum LogLevel {
     Trace,
     Debug,
+    #[default]
     Info,
     Warn,
     Error,
 }
 
-#[derive(Debug, Clone, Serialize)]
+impl LogLevel {
+    fn rank(self) -> u8 {
+        match self {
+            Self::Trace => 0,
+            Self::Debug => 1,
+            Self::Info => 2,
+            Self::Warn => 3,
+            Self::Error => 4,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LogRecord {
     pub timestamp: String,
     pub level: LogLevel,
@@ -38,6 +58,96 @@ pub struct LogRecord {
     pub error_code: Option<String>,
     pub error_kind: Option<String>,
     pub redaction_version: u32,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LogSettings {
+    pub level: LogLevel,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LogQuery {
+    pub level: Option<LogLevel>,
+    pub target: Option<String>,
+    pub query: Option<String>,
+    pub limit: Option<usize>,
+}
+
+impl LogQuery {
+    pub fn validated(mut self) -> Self {
+        self.limit = Some(self.limit.unwrap_or(100).clamp(1, 200));
+        self.target = self.target.take().filter(|value| value.len() <= 128);
+        self.query = self.query.take().filter(|value| value.len() <= 256);
+        self
+    }
+
+    fn matches(&self, record: &LogRecord) -> bool {
+        if self.level.is_some_and(|level| record.level != level) {
+            return false;
+        }
+        if self.target.as_ref().is_some_and(|target| {
+            !record
+                .target
+                .to_ascii_lowercase()
+                .contains(&target.to_ascii_lowercase())
+        }) {
+            return false;
+        }
+        if self.query.as_ref().is_some_and(|query| {
+            let query = query.to_ascii_lowercase();
+            ![
+                Some(&record.message),
+                record.correlation_id.as_ref(),
+                record.error_code.as_ref(),
+            ]
+            .into_iter()
+            .flatten()
+            .any(|value| value.to_ascii_lowercase().contains(&query))
+        }) {
+            return false;
+        }
+        true
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LogEntry {
+    pub timestamp: String,
+    pub level: LogLevel,
+    pub target: String,
+    pub message: String,
+    pub correlation_id: Option<String>,
+    pub provider: Option<String>,
+    pub endpoint: Option<String>,
+    pub status_code: Option<u16>,
+    pub error_code: Option<String>,
+}
+
+impl From<LogRecord> for LogEntry {
+    fn from(record: LogRecord) -> Self {
+        Self {
+            timestamp: record.timestamp,
+            level: record.level,
+            target: record.target,
+            message: redact_text(&record.message),
+            correlation_id: record.correlation_id,
+            provider: record.provider,
+            endpoint: record.endpoint,
+            status_code: record.status_code,
+            error_code: record.error_code,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LogPage {
+    pub entries: Vec<LogEntry>,
+    pub scanned: usize,
+    pub truncated: bool,
 }
 
 impl LogRecord {
@@ -114,6 +224,54 @@ impl JsonLogger {
         current.file.flush()
     }
 
+    pub fn read(&self, query: LogQuery) -> io::Result<LogPage> {
+        let query = query.validated();
+        let limit = query.limit.unwrap_or(100);
+        let mut paths = self.log_paths()?;
+        paths.sort_by(|left, right| right.cmp(left));
+
+        let mut entries = Vec::new();
+        let mut scanned = 0;
+        let mut truncated = false;
+        'files: for path in paths {
+            for line in read_tail_lines(&path)?.into_iter().rev() {
+                if scanned >= MAX_SCAN_RECORDS {
+                    truncated = true;
+                    break 'files;
+                }
+                scanned += 1;
+                let Ok(record) = serde_json::from_str::<LogRecord>(&line) else {
+                    continue;
+                };
+                if query.matches(&record) {
+                    entries.push(LogEntry::from(record));
+                    if entries.len() == limit {
+                        break 'files;
+                    }
+                }
+            }
+        }
+
+        Ok(LogPage {
+            entries,
+            scanned,
+            truncated,
+        })
+    }
+
+    fn log_paths(&self) -> io::Result<Vec<PathBuf>> {
+        let mut paths = Vec::new();
+        for entry in fs::read_dir(&self.directory)? {
+            let entry = entry?;
+            if entry.file_type()?.is_file()
+                && log_file_date(&entry.file_name().to_string_lossy()).is_some()
+            {
+                paths.push(entry.path());
+            }
+        }
+        Ok(paths)
+    }
+
     fn log_path(&self, date: &str) -> PathBuf {
         self.directory.join(format!("oaic.log.{}.jsonl", date))
     }
@@ -134,6 +292,134 @@ impl JsonLogger {
             }
         }
         Ok(())
+    }
+}
+
+fn read_tail_lines(path: &Path) -> io::Result<Vec<String>> {
+    let mut file = File::open(path)?;
+    let length = file.metadata()?.len();
+    let start = length.saturating_sub(MAX_READ_BYTES);
+    file.seek(SeekFrom::Start(start))?;
+    let mut bytes = Vec::new();
+    file.take(MAX_READ_BYTES).read_to_end(&mut bytes)?;
+    let content = String::from_utf8_lossy(&bytes);
+    Ok(content
+        .lines()
+        .skip(usize::from(start > 0))
+        .map(str::to_string)
+        .collect())
+}
+
+#[derive(Debug)]
+pub struct RuntimeLogger {
+    logger: Arc<JsonLogger>,
+    sender: Option<SyncSender<LogCommand>>,
+    worker: Option<JoinHandle<()>>,
+    settings_path: PathBuf,
+    settings: RwLock<LogSettings>,
+}
+
+#[derive(Debug)]
+enum LogCommand {
+    Write(Box<LogRecord>),
+    Flush(SyncSender<()>),
+}
+
+impl RuntimeLogger {
+    pub fn new(directory: impl Into<PathBuf>) -> io::Result<Self> {
+        let directory = directory.into();
+        let logger = Arc::new(JsonLogger::new(&directory)?);
+        let settings_path = directory.join("log-settings.json");
+        let settings = fs::read(&settings_path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<LogSettings>(&bytes).ok())
+            .unwrap_or_default();
+        let (sender, receiver) = mpsc::sync_channel::<LogCommand>(LOG_QUEUE_CAPACITY);
+        let worker_logger = Arc::clone(&logger);
+        let worker = thread::Builder::new()
+            .name("oaic-log-writer".to_string())
+            .spawn(move || {
+                while let Ok(command) = receiver.recv() {
+                    match command {
+                        LogCommand::Write(record) => {
+                            let _ = worker_logger.log(&record);
+                        }
+                        LogCommand::Flush(completed) => {
+                            let _ = completed.send(());
+                        }
+                    }
+                }
+            })?;
+        Ok(Self {
+            logger,
+            sender: Some(sender),
+            worker: Some(worker),
+            settings_path,
+            settings: RwLock::new(settings),
+        })
+    }
+
+    pub fn settings(&self) -> LogSettings {
+        *self
+            .settings
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+    }
+
+    pub fn set_level(&self, level: LogLevel) -> io::Result<LogSettings> {
+        let settings = LogSettings { level };
+        let bytes = serde_json::to_vec(&settings).map_err(io::Error::other)?;
+        fs::write(&self.settings_path, bytes)?;
+        *self
+            .settings
+            .write()
+            .unwrap_or_else(|error| error.into_inner()) = settings;
+        let _ = self.info("settings", "runtime log level changed");
+        Ok(settings)
+    }
+
+    pub fn info(&self, target: &str, message: &str) -> io::Result<()> {
+        self.record(LogRecord::new(LogLevel::Info, target, message))
+    }
+
+    pub fn read(&self, query: LogQuery) -> io::Result<LogPage> {
+        let (completed, wait) = mpsc::sync_channel(1);
+        self.sender
+            .as_ref()
+            .expect("logger is available until drop")
+            .send(LogCommand::Flush(completed))
+            .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "log worker stopped"))?;
+        wait.recv()
+            .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "log worker stopped"))?;
+        self.logger.read(query)
+    }
+
+    pub fn record(&self, mut record: LogRecord) -> io::Result<()> {
+        if record.level.rank() < self.settings().level.rank() {
+            return Ok(());
+        }
+        record.message = redact_text(&record.message);
+        self.sender
+            .as_ref()
+            .expect("logger is available until drop")
+            .try_send(LogCommand::Write(Box::new(record)))
+            .map_err(|error| match error {
+                mpsc::TrySendError::Full(_) => {
+                    io::Error::new(io::ErrorKind::WouldBlock, "runtime log queue is full")
+                }
+                mpsc::TrySendError::Disconnected(_) => {
+                    io::Error::new(io::ErrorKind::BrokenPipe, "log worker stopped")
+                }
+            })
+    }
+}
+
+impl Drop for RuntimeLogger {
+    fn drop(&mut self) {
+        self.sender.take();
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
     }
 }
 
@@ -195,5 +481,51 @@ fn log_file_date(file_name: &str) -> Option<String> {
         Some(date.to_string())
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn queued_records_are_flushed_and_redacted_before_reading() {
+        let directory = project_root()
+            .join(".agent/tmp")
+            .join(format!("runtime-log-test-{}", std::process::id()));
+        let logger = RuntimeLogger::new(&directory).expect("create runtime logger");
+        for index in 0..100 {
+            logger
+                .record(LogRecord::new(
+                    LogLevel::Info,
+                    "test",
+                    format!("record {index} Cookie: synthetic-secret"),
+                ))
+                .expect("queue log record");
+        }
+        let page = logger
+            .read(LogQuery {
+                level: None,
+                target: Some("test".to_string()),
+                query: None,
+                limit: Some(100),
+            })
+            .expect("flush and read records");
+        assert_eq!(page.entries.len(), 100);
+        assert!(page
+            .entries
+            .iter()
+            .all(|entry| !entry.message.contains("synthetic-secret")));
+        drop(logger);
+        fs::remove_file(directory.join(format!("oaic.log.{}.jsonl", current_date())))
+            .expect("remove synthetic log");
+        fs::remove_dir(&directory).expect("remove synthetic log directory");
+    }
+
+    fn project_root() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("project root")
+            .to_path_buf()
     }
 }
