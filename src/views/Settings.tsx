@@ -1,4 +1,5 @@
 import { ThemeContext } from "@/contexts/theme";
+import type { SettingsTab } from "@/contexts/settings";
 import { useLocalStorageState } from "ahooks";
 import { useContext, useMemo, useState } from "react";
 import { useI18n, useToast } from "@/composables";
@@ -9,6 +10,7 @@ import {
 } from "@/components/SettingItems";
 import NeteaseLoginSetting from "@/components/accounts/NeteaseLoginSetting";
 import LogSettings from "@/components/diagnostics/LogSettings";
+import DownloadDirectorySetting from "@/components/music/DownloadDirectorySetting";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -72,6 +74,12 @@ const SETTING_INDEX: SettingIndexItem[] = [
     keywords: ["netease", "music", "login", "网易云", "音乐", "登录"],
   },
   {
+    id: "download-directory",
+    group: "general",
+    labelKey: "Settings.items.download-directory.title",
+    keywords: ["download", "folder", "directory", "下载", "目录", "空间"],
+  },
+  {
     id: "log-level",
     group: "diagnostics",
     labelKey: "Settings.items.log-level.title",
@@ -117,7 +125,11 @@ const THEME_PALETTES: { value: ThemePalette; labelKey: string }[] = [
   { value: "aurora", labelKey: "Settings.items.theme.palette.aurora" },
 ];
 
-export default function Settings() {
+export default function Settings({
+  initialTab = "search",
+}: {
+  initialTab?: SettingsTab;
+}) {
   const { t, setLang, lang } = useI18n();
   const { mode, palette, setThemeMode, setPalette } = useContext(ThemeContext);
   const [autoComplete, setAutoComplete] = useLocalStorageState(
@@ -144,7 +156,7 @@ export default function Settings() {
 
   /* 搜索状态 */
   const [query, setQuery] = useState("");
-  const [activeTab, setActiveTab] = useState("search");
+  const [activeTab, setActiveTab] = useState<string>(initialTab);
 
   const recordChange = (id: string, labelKey: string) => {
     const meta = SETTING_INDEX.find((item) => item.id === id);
@@ -451,6 +463,14 @@ export default function Settings() {
               onItemChange={autoCompleteAction}
               title={t("Settings.items.auto-complete.title")}
               description={t("Settings.items.auto-complete.description")}
+            />
+            <DownloadDirectorySetting
+              onChanged={() =>
+                recordChange(
+                  "download-directory",
+                  "Settings.items.download-directory.title"
+                )
+              }
             />
             <SettingItemGroup title={t("Settings.groups.accounts.title")}>
               <NeteaseLoginSetting />

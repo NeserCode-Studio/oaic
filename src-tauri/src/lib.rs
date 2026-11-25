@@ -6,17 +6,30 @@ use tauri::{
     Emitter, Manager, Position, Size,
 };
 
+use access::TrackAccessService;
 use diagnostics::logging::RuntimeLogger;
+use domain::events::{
+    DOWNLOAD_PROGRESS_EVENT, PLAYBACK_PROGRESS_EVENT, PLAYBACK_STATE_EVENT, QUEUE_CHANGED_EVENT,
+};
+use downloads::DownloadManager;
+use library::LibraryService;
+use matching::TrackMatchService;
+use playback::PlaybackEngine;
 use providers::netease::NeteaseQrController;
 use providers::{media_fetch::MediaFetchService, CatalogService, MediaResolutionService};
 use security::session::AccountSessionStore;
-use storage::{FileCache, DEFAULT_CACHE_CAPACITY_BYTES};
+use storage::{Database, FileCache, DEFAULT_CACHE_CAPACITY_BYTES};
 
+pub mod access;
 pub mod commands;
 pub mod diagnostics;
 pub mod domain;
+pub mod downloads;
 pub mod evidence;
+pub mod library;
+pub mod matching;
 pub mod mcp;
+pub mod playback;
 pub mod providers;
 pub mod security;
 pub mod storage;
@@ -97,36 +110,97 @@ pub fn run() {
             } else {
                 app.path().app_data_dir()?.join("session-vault")
             };
-            let qq_session =
-                match AccountSessionStore::new(&session_root).map_err(|error| error.to_string()) {
-                    Ok(store) => store
-                        .load("qq")
-                        .map_err(|error| error.to_string())
-                        .unwrap_or_else(|error| {
-                            let _ = runtime_logger.info(
-                                "media.resolution",
-                                &format!("QQ session was not loaded: {error}"),
-                            );
-                            None
-                        }),
-                    Err(error) => {
-                        let _ = runtime_logger.info(
-                            "media.resolution",
-                            &format!("QQ session store was not opened: {error}"),
-                        );
-                        None
-                    }
-                };
-            let media_service =
-                MediaResolutionService::new(Some(Arc::clone(&runtime_logger)), qq_session)?;
-            let media_fetcher =
-                MediaFetchService::new(cache_directory, Some(Arc::clone(&runtime_logger)))?;
-            app.manage(Arc::new(CatalogService::new(
+            let session_store = match AccountSessionStore::new(&session_root) {
+                Ok(store) => Some(store),
+                Err(error) => {
+                    let _ = runtime_logger.info(
+                        "media.resolution",
+                        &format!("account session store was not opened: {error}"),
+                    );
+                    None
+                }
+            };
+            let qq_session = session_store.as_ref().and_then(|store| {
+                store.load("qq").unwrap_or_else(|error| {
+                    let _ = runtime_logger.info(
+                        "media.resolution",
+                        &format!("QQ session was not loaded: {error}"),
+                    );
+                    None
+                })
+            });
+            let media_service = Arc::new(MediaResolutionService::new(
+                Some(Arc::clone(&runtime_logger)),
+                qq_session,
+                session_store.clone(),
+            )?);
+            let media_fetcher = Arc::new(MediaFetchService::new(
+                cache_directory,
+                Some(Arc::clone(&runtime_logger)),
+            )?);
+            let database_path = if cfg!(debug_assertions) {
+                commands::project_root().join(".agent/data/oaic.db")
+            } else {
+                app.path().app_data_dir()?.join("oaic.db")
+            };
+            let database = Arc::new(Database::open(database_path).map_err(|error| {
+                let _ = runtime_logger.info("playback", "playback database could not be opened");
+                error.to_string()
+            })?);
+            let playback = Arc::new(PlaybackEngine::new(
+                Arc::clone(&media_service),
+                Arc::clone(&media_fetcher),
+                Arc::clone(&database),
+            )?);
+            let event_app = app.handle().clone();
+            playback.set_event_sink(Arc::new(move |event| {
+                let _ = event_app.emit(PLAYBACK_STATE_EVENT, event);
+            }));
+            let event_app = app.handle().clone();
+            playback.set_progress_sink(Arc::new(move |event| {
+                let _ = event_app.emit(PLAYBACK_PROGRESS_EVENT, event);
+            }));
+            let event_app = app.handle().clone();
+            playback.set_queue_event_sink(Arc::new(move |event| {
+                let _ = event_app.emit(QUEUE_CHANGED_EVENT, event);
+            }));
+            let download_root = if cfg!(debug_assertions) {
+                commands::project_root().join(".agent/downloads")
+            } else {
+                app.path().app_data_dir()?.join("downloads")
+            };
+            let downloads = DownloadManager::new(
+                Arc::clone(&media_service),
+                Arc::clone(&media_fetcher),
+                Arc::clone(&database),
+                download_root,
+            )?;
+            let event_app = app.handle().clone();
+            downloads.set_event_sink(Arc::new(move |event| {
+                let _ = event_app.emit(DOWNLOAD_PROGRESS_EVENT, event);
+            }));
+            let catalog = Arc::new(CatalogService::new(
                 Arc::clone(&runtime_logger),
                 Arc::clone(&cache),
+            )?);
+            app.manage(Arc::clone(&catalog));
+            app.manage(Arc::new(TrackAccessService::new(
+                Arc::clone(&catalog),
+                session_store.clone(),
+            )));
+            app.manage(Arc::new(TrackMatchService::new(
+                catalog,
+                Arc::clone(&database),
+            )));
+            app.manage(media_service);
+            app.manage(media_fetcher);
+            app.manage(playback);
+            app.manage(downloads);
+            app.manage(Arc::new(LibraryService::new(
+                Arc::clone(&runtime_logger),
+                database,
+                session_store,
             )?));
-            app.manage(Arc::new(media_service));
-            app.manage(Arc::new(media_fetcher));
             app.manage(cache);
             app.manage(Arc::<commands::catalog::SearchRequests>::default());
             app.manage(runtime_logger);
@@ -181,6 +255,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             greet,
             open_devtools,
+            commands::access::get_track_access,
             commands::auth::start_netease_qr_login,
             commands::auth::cancel_netease_qr_login,
             commands::auth::netease_qr_login_status,
@@ -188,9 +263,23 @@ pub fn run() {
             commands::auth::login_netease_with_sms,
             commands::auth::netease_account_status,
             commands::auth::logout_netease_account,
+            commands::cache::get_cache_stats,
+            commands::cache::clear_metadata_cache,
+            commands::cache::clear_audio_cache,
             commands::diagnostics::get_log_settings,
             commands::diagnostics::set_runtime_log_level,
             commands::diagnostics::read_runtime_logs,
+            commands::download::list_downloads,
+            commands::download::clear_finished_downloads,
+            commands::download::get_download_settings,
+            commands::download::choose_download_directory,
+            commands::download::open_download_directory,
+            commands::download::open_download_location,
+            commands::download::start_download,
+            commands::download::pause_download,
+            commands::download::resume_download,
+            commands::download::retry_download,
+            commands::download::cancel_download,
             commands::catalog::search_music,
             commands::catalog::cancel_search,
             commands::catalog::get_track,
@@ -198,7 +287,40 @@ pub fn run() {
             commands::catalog::get_album,
             commands::catalog::get_playlist,
             commands::catalog::get_lyrics,
-            commands::catalog::get_cover
+            commands::catalog::get_cover,
+            commands::library::get_user_profile,
+            commands::library::get_user_playlists,
+            commands::library::get_favorite_tracks,
+            commands::library::get_play_history,
+            commands::library::list_local_playlists,
+            commands::library::create_local_playlist,
+            commands::library::rename_local_playlist,
+            commands::library::delete_local_playlist,
+            commands::library::get_local_playlist,
+            commands::library::add_tracks_to_local_playlist,
+            commands::library::remove_local_playlist_track,
+            commands::library::reorder_local_playlist_track,
+            commands::library::save_queue_to_local_playlist,
+            commands::matching::find_track_matches,
+            commands::matching::get_track_links,
+            commands::matching::confirm_track_match,
+            commands::matching::remove_track_match,
+            commands::playback::get_playback_snapshot,
+            commands::playback::get_queue_snapshot,
+            commands::playback::play_now,
+            commands::playback::play_queue_item,
+            commands::playback::pause_playback,
+            commands::playback::resume_playback,
+            commands::playback::stop_playback,
+            commands::playback::seek_playback,
+            commands::playback::next_track,
+            commands::playback::previous_track,
+            commands::playback::add_track_to_queue,
+            commands::playback::remove_queue_item,
+            commands::playback::reorder_queue_item,
+            commands::playback::clear_playback_queue,
+            commands::playback::set_playback_mode,
+            commands::playback::set_playback_volume
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   AlertCircle,
@@ -16,16 +15,13 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useI18n } from "@/composables";
 import { asAppError, getLyrics } from "@/lib/music-api";
+import { usePlayback, usePlaybackProgress } from "@/lib/playback-store";
 import { cn } from "@/lib/utils";
 import {
-  MUSIC_EVENTS,
   type AppError,
   type LyricLine,
   type Lyrics,
-  type PlaybackProgressEvent,
-  type PlaybackStateEvent,
   type SourceTrackId,
-  type VersionedEvent,
 } from "@/shared/music";
 
 const OFFSET_LIMIT_MS = 5_000;
@@ -106,52 +102,17 @@ function activeLineIndex(
 }
 
 function usePlaybackPosition(id: SourceTrackId) {
-  const [positionMs, setPositionMs] = useState<number | null>(null);
+  const { playback } = usePlayback();
+  const progress = usePlaybackProgress();
   const key = trackKey(id);
-
-  useEffect(() => {
-    let active = true;
-    let followsTrack = false;
-    let lastVersion = 0;
-    const unlisteners: UnlistenFn[] = [];
-    setPositionMs(null);
-
-    const register = <T,>(
-      eventName: string,
-      handler: (event: { payload: VersionedEvent<T> }) => void
-    ) => {
-      void listen<VersionedEvent<T>>(eventName, handler)
-        .then((unlisten) => {
-          if (active) unlisteners.push(unlisten);
-          else unlisten();
-        })
-        .catch(() => {
-          // Lyrics remain readable when playback events are unavailable.
-        });
-    };
-
-    register<PlaybackStateEvent>(MUSIC_EVENTS.playbackState, (event) => {
-      if (event.payload.version <= lastVersion) return;
-      lastVersion = event.payload.version;
-      const current = event.payload.payload.track;
-      const nextFollowsTrack = current !== null && trackKey(current) === key;
-      if (nextFollowsTrack && !followsTrack) setPositionMs(0);
-      if (!nextFollowsTrack) setPositionMs(null);
-      followsTrack = nextFollowsTrack;
-    });
-    register<PlaybackProgressEvent>(MUSIC_EVENTS.playbackProgress, (event) => {
-      if (!followsTrack || event.payload.version <= lastVersion) return;
-      lastVersion = event.payload.version;
-      setPositionMs(event.payload.payload.positionMs);
-    });
-
-    return () => {
-      active = false;
-      for (const unlisten of unlisteners) unlisten();
-    };
-  }, [key]);
-
-  return positionMs;
+  if (
+    playback.track === null ||
+    trackKey(playback.track) !== key ||
+    progress.stateVersion !== playback.stateVersion
+  ) {
+    return null;
+  }
+  return progress.positionMs;
 }
 
 function formatOffset(offsetMs: number) {

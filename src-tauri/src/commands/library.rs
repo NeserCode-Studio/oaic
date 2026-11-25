@@ -1,0 +1,165 @@
+use std::sync::Arc;
+
+use crate::{
+    domain::{
+        model::{LibrarySnapshot, LocalPlaylist, PlayHistoryEntry, Track, UserProfile},
+        MusicSource, SourceTrackId,
+    },
+    library::{LibraryService, LocalPlaylistDetail},
+    playback::PlaybackEngine,
+    providers::{Page, PageRequest, UserPlaylists},
+};
+
+use super::{require_main_window, CommandResult};
+
+#[tauri::command]
+pub async fn get_user_profile(
+    window: tauri::WebviewWindow,
+    service: tauri::State<'_, Arc<LibraryService>>,
+    source: MusicSource,
+) -> CommandResult<LibrarySnapshot<UserProfile>> {
+    require_main_window(&window)?;
+    service.profile(source).await
+}
+
+#[tauri::command]
+pub async fn get_user_playlists(
+    window: tauri::WebviewWindow,
+    service: tauri::State<'_, Arc<LibraryService>>,
+    source: MusicSource,
+    page: PageRequest,
+) -> CommandResult<LibrarySnapshot<UserPlaylists>> {
+    require_main_window(&window)?;
+    service.playlists(source, page).await
+}
+
+#[tauri::command]
+pub async fn get_favorite_tracks(
+    window: tauri::WebviewWindow,
+    service: tauri::State<'_, Arc<LibraryService>>,
+    source: MusicSource,
+    page: PageRequest,
+) -> CommandResult<LibrarySnapshot<Page<Track>>> {
+    require_main_window(&window)?;
+    service.favorites(source, page).await
+}
+
+#[tauri::command]
+pub async fn get_play_history(
+    window: tauri::WebviewWindow,
+    service: tauri::State<'_, Arc<LibraryService>>,
+    source: MusicSource,
+    page: PageRequest,
+) -> CommandResult<LibrarySnapshot<Page<PlayHistoryEntry>>> {
+    require_main_window(&window)?;
+    service.history(source, page).await
+}
+
+#[tauri::command]
+pub async fn list_local_playlists(
+    window: tauri::WebviewWindow,
+    service: tauri::State<'_, Arc<LibraryService>>,
+) -> CommandResult<Vec<LocalPlaylist>> {
+    require_main_window(&window)?;
+    service.local_playlists().await
+}
+
+#[tauri::command]
+pub async fn create_local_playlist(
+    window: tauri::WebviewWindow,
+    service: tauri::State<'_, Arc<LibraryService>>,
+    name: String,
+) -> CommandResult<LocalPlaylist> {
+    require_main_window(&window)?;
+    service.create_local_playlist(name).await
+}
+
+#[tauri::command]
+pub async fn rename_local_playlist(
+    window: tauri::WebviewWindow,
+    service: tauri::State<'_, Arc<LibraryService>>,
+    playlist_id: String,
+    name: String,
+) -> CommandResult<LocalPlaylist> {
+    require_main_window(&window)?;
+    service.rename_local_playlist(playlist_id, name).await
+}
+
+#[tauri::command]
+pub async fn delete_local_playlist(
+    window: tauri::WebviewWindow,
+    service: tauri::State<'_, Arc<LibraryService>>,
+    playlist_id: String,
+) -> CommandResult<()> {
+    require_main_window(&window)?;
+    service.delete_local_playlist(playlist_id).await
+}
+
+#[tauri::command]
+pub async fn get_local_playlist(
+    window: tauri::WebviewWindow,
+    service: tauri::State<'_, Arc<LibraryService>>,
+    playlist_id: String,
+    page: PageRequest,
+) -> CommandResult<LocalPlaylistDetail> {
+    require_main_window(&window)?;
+    service.local_playlist(playlist_id, page).await
+}
+
+#[tauri::command]
+pub async fn add_tracks_to_local_playlist(
+    window: tauri::WebviewWindow,
+    service: tauri::State<'_, Arc<LibraryService>>,
+    playlist_id: String,
+    tracks: Vec<Track>,
+) -> CommandResult<LocalPlaylist> {
+    require_main_window(&window)?;
+    service.add_to_local_playlist(playlist_id, tracks).await
+}
+
+#[tauri::command]
+pub async fn remove_local_playlist_track(
+    window: tauri::WebviewWindow,
+    service: tauri::State<'_, Arc<LibraryService>>,
+    playlist_id: String,
+    track_id: SourceTrackId,
+) -> CommandResult<()> {
+    require_main_window(&window)?;
+    service
+        .remove_from_local_playlist(playlist_id, track_id)
+        .await
+}
+
+#[tauri::command]
+pub async fn reorder_local_playlist_track(
+    window: tauri::WebviewWindow,
+    service: tauri::State<'_, Arc<LibraryService>>,
+    playlist_id: String,
+    track_id: SourceTrackId,
+    new_index: usize,
+) -> CommandResult<()> {
+    require_main_window(&window)?;
+    service
+        .reorder_local_playlist(playlist_id, track_id, new_index)
+        .await
+}
+
+#[tauri::command]
+pub async fn save_queue_to_local_playlist(
+    window: tauri::WebviewWindow,
+    service: tauri::State<'_, Arc<LibraryService>>,
+    engine: tauri::State<'_, Arc<PlaybackEngine>>,
+    playlist_id: Option<String>,
+    name: Option<String>,
+) -> CommandResult<LocalPlaylist> {
+    require_main_window(&window)?;
+    let tracks = engine
+        .queue_snapshot()
+        .items
+        .into_iter()
+        .map(|item| item.track)
+        .collect();
+    service
+        .save_queue_to_local_playlist(playlist_id, name, tracks)
+        .await
+}

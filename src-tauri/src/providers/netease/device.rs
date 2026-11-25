@@ -379,6 +379,38 @@ impl NeteaseDeviceClient {
         })
     }
 
+    pub(crate) fn resolve_media(&self, id: u64, level: &str) -> Result<ApiResponse, SmsLoginError> {
+        let (_, key_state, key_error) = self.acquire_key_state()?;
+        let key_state = key_state.ok_or_else(|| {
+            SmsLoginError::Crypto(
+                key_error
+                    .unwrap_or("XEAPI key state is unavailable")
+                    .to_string(),
+            )
+        })?;
+        let build_version = (now_ms() / 1000).to_string();
+        let mut cookie = self.identity.xeapi_cookie_header(&build_version);
+        if let Some(session) = self.store.load("netease").map_err(session_error)? {
+            if let Some(music_u) = session.field("music_u") {
+                cookie.push_str(&format!("; MUSIC_U={music_u}"));
+            }
+            if let Some(csrf) = session.field("csrf") {
+                cookie.push_str(&format!("; __csrf={csrf}"));
+            }
+        }
+        self.post_xeapi_with_cookie(
+            &key_state,
+            "/api/song/enhance/player/url/v1",
+            serde_json::json!({
+                "ids": format!("[{id}]"),
+                "level": level,
+                "encodeType": "flac"
+            }),
+            cookie,
+            &build_version,
+        )
+    }
+
     fn acquire_key_state(
         &self,
     ) -> Result<
@@ -443,8 +475,20 @@ impl NeteaseDeviceClient {
         uri: &str,
         data: Value,
     ) -> Result<ApiResponse, SmsLoginError> {
-        let form = xeapi::encrypt(uri, &data, key_state, None)?;
         let build_version = (now_ms() / 1000).to_string();
+        let cookie = self.identity.xeapi_cookie_header(&build_version);
+        self.post_xeapi_with_cookie(key_state, uri, data, cookie, &build_version)
+    }
+
+    fn post_xeapi_with_cookie(
+        &self,
+        key_state: &xeapi::PublicKeyState,
+        uri: &str,
+        data: Value,
+        cookie: String,
+        build_version: &str,
+    ) -> Result<ApiResponse, SmsLoginError> {
+        let form = xeapi::encrypt(uri, &data, key_state, None)?;
         let started = std::time::Instant::now();
         let response = self
             .client
@@ -457,11 +501,8 @@ impl NeteaseDeviceClient {
             .header("x-osver", "16")
             .header("x-appver", "9.1.65")
             .header("x-sdeviceid", &self.identity.device_id)
-            .header("x-buildver", &build_version)
-            .header(
-                reqwest::header::COOKIE,
-                self.identity.xeapi_cookie_header(&build_version),
-            )
+            .header("x-buildver", build_version)
+            .header(reqwest::header::COOKIE, cookie)
             .form(&[("C", form.c), ("S", form.s), ("R", form.r)])
             .send()?;
         let status = response.status().as_u16();

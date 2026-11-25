@@ -1,5 +1,14 @@
 import * as React from "react";
-import { Home, Settings, RefreshCcw, Sparkles } from "lucide-react";
+import {
+  Home,
+  Settings,
+  RefreshCcw,
+  Sparkles,
+  Pause,
+  Play,
+  SkipBack,
+  SkipForward,
+} from "lucide-react";
 import { useMemoizedFn } from "ahooks";
 
 import {
@@ -17,6 +26,12 @@ import { useI18n, useSuperCommand } from "@/composables";
 import { I18nContext } from "@/contexts/i18n";
 import { ThemeContext } from "@/contexts/theme";
 import { useSettingsDialog } from "@/contexts/settings";
+import {
+  playNextTrack,
+  playPreviousTrack,
+  togglePlayback,
+  usePlayback,
+} from "@/lib/playback-store";
 
 const SUPER_PREFIX = "@super";
 const SUPER_CMD = "super";
@@ -27,10 +42,12 @@ interface CommonItem {
   label: string;
   shortcut?: string;
   keywords: string[];
+  disabled?: boolean;
 }
 
 export default function CommandMenu() {
   const { t } = useI18n();
+  const playback = usePlayback();
   const [open, setOpen] = React.useState(false);
   const { navigator } = React.useContext(NavigatorContext);
   const { openSettings } = useSettingsDialog();
@@ -42,7 +59,12 @@ export default function CommandMenu() {
   // cmdk 搜索值
   const [cmdkSearch, setCmdkSearch] = React.useState("");
 
-  const superCmd = useSuperCommand({ navigate: navigator, setLang, setTheme, openSettings });
+  const superCmd = useSuperCommand({
+    navigate: navigator,
+    setLang,
+    setTheme,
+    openSettings,
+  });
 
   // ── Super 模式判定 ────────────────────────────────────────
   const isSuperMode = cmdkSearch.startsWith(SUPER_PREFIX + " ");
@@ -57,13 +79,42 @@ export default function CommandMenu() {
       ? superCmd.commands.filter(
           (cmd) =>
             cmd.id.toLowerCase().includes(superQuery) ||
-            cmd.keywords.some((k) => k.toLowerCase().includes(superQuery)),
+            cmd.keywords.some((k) => k.toLowerCase().includes(superQuery))
         )
       : superCmd.commands
     : [];
 
   // ── 普通命令 ──────────────────────────────────────────────
   const commonItems: CommonItem[] = [
+    {
+      value: "playback::toggle",
+      icon: ["playing", "resolving", "buffering"].includes(
+        playback.playback.state
+      )
+        ? Pause
+        : Play,
+      label: ["playing", "resolving", "buffering"].includes(
+        playback.playback.state
+      )
+        ? t("Music.player.pause")
+        : t("Music.player.play"),
+      keywords: ["play", "pause", "播放", "暂停"],
+      disabled: playback.queue.items.length === 0,
+    },
+    {
+      value: "playback::previous",
+      icon: SkipBack,
+      label: t("Music.player.previous"),
+      keywords: ["previous", "上一首"],
+      disabled: playback.queue.items.length === 0,
+    },
+    {
+      value: "playback::next",
+      icon: SkipForward,
+      label: t("Music.player.next"),
+      keywords: ["next", "下一首"],
+      disabled: playback.queue.items.length === 0,
+    },
     {
       value: "navigate::/",
       icon: Home,
@@ -103,6 +154,10 @@ export default function CommandMenu() {
 
     if (symbol === "navigate") {
       navigator(value);
+    } else if (symbol === "playback") {
+      if (value === "toggle") void togglePlayback(playback);
+      if (value === "previous") void playPreviousTrack();
+      if (value === "next") void playNextTrack();
     } else if (symbol === "settings") {
       openSettings();
     } else if (symbol === "reload") {
@@ -178,6 +233,7 @@ export default function CommandMenu() {
                   value={item.value}
                   onSelect={handleSelect}
                   keywords={item.keywords}
+                  disabled={item.disabled}
                 >
                   <item.icon className="icon-md mr-2" />
                   <span className="flex-1">{item.label}</span>

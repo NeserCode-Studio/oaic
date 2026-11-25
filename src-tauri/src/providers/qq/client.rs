@@ -89,22 +89,13 @@ impl QqClient {
     }
 
     #[instrument(skip(self, request_body))]
-    async fn get_u_signed(&self, request_body: Value) -> Result<Value, AppError> {
-        let payload = serde_json::to_string(&request_body)
-            .map_err(|_| transport_error(AppErrorKind::Internal, "qq_request_serialization"))?;
-        let sign = super::sign::zzc_sign(&payload);
-        let query = json!({
-            "data": payload,
-            "format": "json",
-            "sign": sign,
-            "_": now_ms()
-        });
+    async fn post_u(&self, request_body: Value) -> Result<Value, AppError> {
         let request = self
             .client
-            .get(format!("{}/cgi-bin/musicu.fcg", self.u_base_url))
+            .post(format!("{}/cgi-bin/musicu.fcg", self.u_base_url))
             .header(reqwest::header::USER_AGENT, USER_AGENT)
             .header(reqwest::header::REFERER, U_REFERER)
-            .query(&query);
+            .json(&request_body);
         let request = if let Some(session) = &self.session {
             let expires_at_ms = session.expires_at_ms().unwrap_or(u64::MAX);
             if expires_at_ms <= now_ms() {
@@ -112,11 +103,14 @@ impl QqClient {
                 error.retryable = false;
                 return Err(error);
             }
-            let cookie = session
-                .field("set_cookie")
-                .unwrap_or_default()
-                .replace('\n', "; ");
-            request.header(reqwest::header::COOKIE, cookie)
+            if let Some((uin, music_key)) = session_credentials(session) {
+                let cookie = format!(
+                    "uin={uin}; qqmusic_uin={uin}; qm_keyst={music_key}; qqmusic_key={music_key}"
+                );
+                request.header(reqwest::header::COOKIE, cookie)
+            } else {
+                request
+            }
         } else {
             request
         };
@@ -308,38 +302,65 @@ impl MusicProvider for QqClient {
             validate_track_source(&request.id)?;
             let quality = qq_quality(request.quality);
             let songmid = request.id.native_id.clone();
-            let filename = format!("{}{songmid}{songmid}{}", quality.prefix, quality.extension);
-            let uin = self
+            let filename = format!("{}{songmid}{}", quality.prefix, quality.extension);
+            let credentials = self.session.as_ref().and_then(session_credentials);
+            let uin = credentials.map_or("0", |(uin, _)| uin);
+            let token = credentials.map_or(5381, |(_, key)| hash33(key));
+            let login_type = self
                 .session
                 .as_ref()
-                .and_then(|session| session.field("musicid"))
+                .and_then(|session| session.field("loginType"))
                 .unwrap_or("0");
             let request_body = json!({
                 "req_0": {
-                    "module": "vkey.GetVkeyServer",
-                    "method": "CgiGetVkey",
+                    "module": "music.vkey.GetVkey",
+                    "method": "UrlGetVkey",
                     "param": {
                         "filename": [filename],
                         "guid": "1429839143",
                         "songmid": [songmid],
                         "songtype": [0],
                         "uin": uin,
-                        "loginflag": 1,
-                        "platform": "20"
+                        "ctx": 0
                     }
                 },
-                "loginUin": uin,
                 "comm": {
-                    "uin": uin,
-                    "format": "json",
                     "ct": 24,
-                    "cv": 0
+                    "cv": 4747474,
+                    "platform": "yqq.json",
+                    "chid": "0",
+                    "uin": uin,
+                    "g_tk": token.to_string(),
+                    "g_tk_new_20200303": token.to_string(),
+                    "format": "json",
+                    "inCharset": "utf-8",
+                    "outCharset": "utf-8",
+                    "notice": "0",
+                    "needNewCode": "1",
+                    "tmeLoginType": login_type
                 }
             });
-            let body = self.get_u_signed(request_body).await?;
+            let body = self.post_u(request_body).await?;
             mapper::map_media_resolution(&body, request.id, request.quality)
         })
     }
+}
+
+fn session_credentials(session: &AccountSession) -> Option<(&str, &str)> {
+    let uin = session
+        .field("str_musicid")
+        .or_else(|| session.field("musicid"))
+        .filter(|value| !value.is_empty())?;
+    let music_key = session
+        .field("musickey")
+        .filter(|value| !value.is_empty())?;
+    Some((uin, music_key))
+}
+
+fn hash33(value: &str) -> u32 {
+    value.bytes().fold(5381_u32, |hash, byte| {
+        hash.wrapping_mul(33).wrapping_add(u32::from(byte))
+    })
 }
 
 struct QqQuality {
@@ -463,7 +484,8 @@ async fn send(request: RequestBuilder) -> Result<Value, AppError> {
         .get("code")
         .and_then(Value::as_i64)
         .ok_or_else(|| transport_error(AppErrorKind::Protocol, "qq_code_missing"))?;
-    if code != 0 {
+    let empty_lyrics = code == -1901 && body.get("lyric").is_some_and(Value::is_null);
+    if code != 0 && !empty_lyrics {
         return Err(business_error(code));
     }
     Ok(body)
@@ -568,7 +590,7 @@ mod tests {
     }
 
     #[test]
-    fn mock_media_resolution_builds_a_signed_vkey_request() {
+    fn mock_media_resolution_builds_an_authenticated_vkey_request() {
         let server = MockServer::start(MockResponse::json(
             200,
             json!({
@@ -582,7 +604,7 @@ mod tests {
                             "result": 0,
                             "subcode": 0,
                             "songmid": "track_mid",
-                            "filename": "F000track_midtrack_mid.flac",
+                            "filename": "F000track_mid.flac",
                             "purl": "media.flac?sign=synthetic"
                         }]
                     }
@@ -603,27 +625,20 @@ mod tests {
 
         let requests = server.requests();
         assert_eq!(requests.len(), 1);
-        assert_eq!(requests[0].method, "GET");
-        let (path, query) = requests[0].target.split_once('?').expect("query string");
-        assert_eq!(path, "/cgi-bin/musicu.fcg");
-        let query: BTreeMap<String, String> =
-            serde_urlencoded::from_str(query).expect("query parameters");
-        assert!(query
-            .get("sign")
-            .is_some_and(|value| value.starts_with("zzc")));
-        let data: Value = serde_json::from_str(
-            query
-                .get("data")
-                .map(String::as_str)
-                .expect("data parameter"),
-        )
-        .expect("data JSON");
+        assert_eq!(requests[0].method, "POST");
+        assert_eq!(requests[0].target, "/cgi-bin/musicu.fcg");
+        let data: Value = serde_json::from_slice(&requests[0].body).expect("request JSON");
+        assert_eq!(
+            data.pointer("/req_0/module"),
+            Some(&json!("music.vkey.GetVkey"))
+        );
+        assert_eq!(data.pointer("/req_0/method"), Some(&json!("UrlGetVkey")));
         assert_eq!(
             data.pointer("/req_0/param/filename")
                 .and_then(Value::as_array)
                 .and_then(|values| values.first())
                 .and_then(Value::as_str),
-            Some("F000track_midtrack_mid.flac")
+            Some("F000track_mid.flac")
         );
         assert_eq!(
             data.pointer("/req_0/param/songmid")
@@ -632,6 +647,72 @@ mod tests {
                 .and_then(Value::as_str),
             Some("track_mid")
         );
+        assert_eq!(data.pointer("/comm/uin"), Some(&json!("0")));
+        assert!(requests[0]
+            .headers
+            .iter()
+            .all(|(name, _)| !name.eq_ignore_ascii_case("cookie")));
+    }
+
+    #[test]
+    fn mock_media_resolution_uses_stored_web_credentials() {
+        let server = MockServer::start(MockResponse::json(
+            200,
+            json!({
+                "code": 0,
+                "req_0": {
+                    "code": 0,
+                    "data": {
+                        "expiration": 120,
+                        "sip": ["http://dl.stream.qqmusic.qq.com/"],
+                        "midurlinfo": [{
+                            "result": 0,
+                            "songmid": "track_mid",
+                            "filename": "M500track_mid.mp3",
+                            "purl": "media.mp3?sign=synthetic"
+                        }]
+                    }
+                }
+            }),
+        ));
+        let mut session = AccountSession::new("qq", 1_000, None).expect("new session");
+        session
+            .insert("str_musicid", "synthetic-uin")
+            .expect("insert account ID");
+        session
+            .insert("musickey", "synthetic-key")
+            .expect("insert music key");
+        session.insert("loginType", "6").expect("insert login type");
+        let client = QqClient::with_base_urls(
+            server.url(),
+            server.url(),
+            Duration::from_secs(1),
+            Some(session),
+        )
+        .expect("authenticated client");
+        let id = SourceTrackId::new(MusicSource::Qq, "track_mid").expect("track ID");
+        tauri::async_runtime::block_on(client.resolve_media(MediaResolutionRequest {
+            id,
+            quality: QualityLevel::Standard,
+        }))
+        .expect("resolve authenticated media");
+
+        let requests = server.requests();
+        let body: Value = serde_json::from_slice(&requests[0].body).expect("request JSON");
+        assert_eq!(body.pointer("/comm/uin"), Some(&json!("synthetic-uin")));
+        assert_eq!(body.pointer("/comm/tmeLoginType"), Some(&json!("6")));
+        assert_eq!(
+            body.pointer("/comm/g_tk").and_then(Value::as_str),
+            Some(hash33("synthetic-key").to_string().as_str())
+        );
+        let cookie = requests[0]
+            .headers
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("cookie"))
+            .map(|(_, value)| value)
+            .expect("authenticated cookie");
+        assert!(cookie.contains("qqmusic_uin=synthetic-uin"));
+        assert!(cookie.contains("qqmusic_key=synthetic-key"));
     }
 
     #[test]
@@ -663,7 +744,38 @@ mod tests {
             quality: QualityLevel::Lossless,
         }))
         .expect_err("guest restriction must fail");
-        assert_eq!(error.code, "qq_media_result_104003");
+        assert_eq!(error.code, "media_quality_unavailable");
+        assert_eq!(error.kind, AppErrorKind::Forbidden);
+        assert!(!error.retryable);
+    }
+
+    #[test]
+    fn mock_standard_media_restriction_has_a_stable_access_error() {
+        let server = MockServer::start(MockResponse::json(
+            200,
+            json!({
+                "code": 0,
+                "req_0": {
+                    "code": 0,
+                    "data": {
+                        "midurlinfo": [{
+                            "result": 104_003,
+                            "subcode": 1,
+                            "filename": "M500track_mid.mp3",
+                            "purl": ""
+                        }]
+                    }
+                }
+            }),
+        ));
+        let client = test_client(&server, Duration::from_secs(1));
+        let id = SourceTrackId::new(MusicSource::Qq, "track_mid").expect("track ID");
+        let error = tauri::async_runtime::block_on(client.resolve_media(MediaResolutionRequest {
+            id,
+            quality: QualityLevel::Standard,
+        }))
+        .expect_err("standard restriction must fail");
+        assert_eq!(error.code, "qq_media_access_denied");
         assert_eq!(error.kind, AppErrorKind::Forbidden);
         assert!(!error.retryable);
     }
@@ -701,6 +813,20 @@ mod tests {
             .expect_err("delayed response must time out");
         assert_eq!(error.code, "qq_timeout");
         assert_eq!(error.kind, AppErrorKind::Timeout);
+    }
+
+    #[test]
+    fn mock_missing_lyrics_are_an_empty_result_instead_of_a_protocol_error() {
+        let server = MockServer::start(MockResponse::json(
+            200,
+            json!({ "code": -1901, "lyric": null, "trans": null, "roma": null }),
+        ));
+        let client = test_client(&server, Duration::from_secs(1));
+        let id = SourceTrackId::new(MusicSource::Qq, "track_mid").expect("track ID");
+        let lyrics = tauri::async_runtime::block_on(client.lyrics(id)).expect("empty lyrics");
+        assert!(lyrics.original.is_empty());
+        assert!(lyrics.translation.is_empty());
+        assert!(lyrics.romanization.is_empty());
     }
 
     #[test]

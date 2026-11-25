@@ -4,8 +4,11 @@ import {
   ArrowLeft,
   ChevronLeft,
   ChevronRight,
+  Link2,
+  ListPlus,
   LoaderCircle,
   Music2,
+  Play,
 } from "lucide-react";
 import {
   Link,
@@ -17,7 +20,14 @@ import {
 
 import { CoverImage } from "@/components/music/CoverImage";
 import { LyricsView } from "@/components/music/LyricsView";
+import { SaveToLocalPlaylistDialog } from "@/components/music/LocalPlaylistDialogs";
 import { ProviderLogo } from "@/components/music/ProviderLogo";
+import { SourceTrackLinksDialog } from "@/components/music/SourceTrackLinksDialog";
+import {
+  PlaybackErrorNotice,
+  TrackAccessNotice,
+} from "@/components/music/TrackAccessNotice";
+import { useTrackAccess } from "@/components/music/use-track-access";
 import { detailPath, formatDuration } from "@/components/music/search-model";
 import {
   SearchRowsSkeleton,
@@ -33,7 +43,9 @@ import {
   getArtist,
   getPlaylist,
   getTrack,
+  playNow,
 } from "@/lib/music-api";
+import { runPlaybackCommand, usePlayback } from "@/lib/playback-store";
 import type {
   AlbumDetail,
   AppError,
@@ -248,6 +260,16 @@ function SourceBadge({ source }: { source: MusicSource }) {
 
 function TrackDetailView({ track }: { track: Track }) {
   const { t } = useI18n();
+  const [playlistOpen, setPlaylistOpen] = useState(false);
+  const [matchesOpen, setMatchesOpen] = useState(false);
+  const access = useTrackAccess(track);
+  const playback = usePlayback();
+  const playbackError = playback.error ?? playback.playback.error;
+  const trackPlaybackError =
+    playback.playback.track?.source === track.id.source &&
+    playback.playback.track.nativeId === track.id.nativeId
+      ? playbackError
+      : null;
   return (
     <>
       <DetailSummary
@@ -293,7 +315,57 @@ function TrackDetailView({ track }: { track: Track }) {
             </Badge>
           ))}
         </div>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            type="button"
+            disabled={access?.canAttempt === false}
+            onClick={() => void runPlaybackCommand(() => playNow(track))}
+          >
+            <Play />
+            {t("Music.player.play")}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => setPlaylistOpen(true)}
+          >
+            <ListPlus />
+            {t("Music.localPlaylists.add")}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => setMatchesOpen(true)}
+          >
+            <Link2 />
+            {t("Music.matches.find")}
+          </Button>
+        </div>
       </DetailSummary>
+      {access ? (
+        <TrackAccessNotice
+          access={access}
+          onFindSources={() => setMatchesOpen(true)}
+        />
+      ) : null}
+      {trackPlaybackError ? (
+        <PlaybackErrorNotice
+          track={track}
+          error={trackPlaybackError}
+          onRetry={() => runPlaybackCommand(() => playNow(track))}
+          onFindSources={() => setMatchesOpen(true)}
+        />
+      ) : null}
+      <SaveToLocalPlaylistDialog
+        open={playlistOpen}
+        onOpenChange={setPlaylistOpen}
+        tracks={[track]}
+      />
+      <SourceTrackLinksDialog
+        track={track}
+        open={matchesOpen}
+        onOpenChange={setMatchesOpen}
+      />
       <LyricsView trackId={track.id} />
     </>
   );

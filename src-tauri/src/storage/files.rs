@@ -326,7 +326,7 @@ fn persist_index(root: &Path, state: &CacheState) -> io::Result<()> {
     write_atomically(root, &root.join("index.json"), &bytes)
 }
 
-fn write_atomically(root: &Path, destination: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn write_atomically(root: &Path, destination: &Path, bytes: &[u8]) -> io::Result<()> {
     let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
     let temporary = root
         .join("tmp")

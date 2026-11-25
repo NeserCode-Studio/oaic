@@ -3,7 +3,7 @@ use std::{collections::BTreeSet, future::Future, pin::Pin};
 use serde::{Deserialize, Serialize};
 
 use crate::domain::{
-    model::{Album, Artist, Lyrics, Playlist, Track},
+    model::{Album, Artist, Lyrics, PlayHistoryEntry, Playlist, Track, UserProfile},
     AppError, AppErrorKind, MusicSource, SourceId, SourceTrackId,
 };
 
@@ -217,6 +217,13 @@ pub struct PlaylistDetail {
     pub tracks: Page<Track>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserPlaylists {
+    pub playlists: Page<Playlist>,
+    pub favorite_playlist_id: Option<SourceId>,
+}
+
 pub type ProviderFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, AppError>> + Send + 'a>>;
 
 /// Object-safe read-only provider boundary. Temporary media URLs stay behind a
@@ -247,6 +254,22 @@ pub trait MusicProvider: Send + Sync {
 
     fn lyrics(&self, _id: SourceTrackId) -> ProviderFuture<'_, Lyrics> {
         unsupported(self.source(), ProviderCapability::Lyrics)
+    }
+
+    fn user_profile(&self) -> ProviderFuture<'_, UserProfile> {
+        unsupported(self.source(), ProviderCapability::UserLibrary)
+    }
+
+    fn user_playlists(&self, _page: PageRequest) -> ProviderFuture<'_, UserPlaylists> {
+        unsupported(self.source(), ProviderCapability::UserLibrary)
+    }
+
+    fn favorites(&self, _page: PageRequest) -> ProviderFuture<'_, Page<Track>> {
+        unsupported(self.source(), ProviderCapability::UserLibrary)
+    }
+
+    fn play_history(&self, _page: PageRequest) -> ProviderFuture<'_, Page<PlayHistoryEntry>> {
+        unsupported(self.source(), ProviderCapability::UserLibrary)
     }
 
     fn resolve_media(&self, _request: MediaResolutionRequest) -> ProviderFuture<'_, ResolvedMedia> {

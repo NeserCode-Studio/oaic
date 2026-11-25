@@ -172,7 +172,10 @@ impl CatalogService {
         Ok(service)
     }
 
-    fn from_registry(registry: ProviderRegistry, logger: Option<Arc<RuntimeLogger>>) -> Self {
+    pub(crate) fn from_registry(
+        registry: ProviderRegistry,
+        logger: Option<Arc<RuntimeLogger>>,
+    ) -> Self {
         Self::with_policy(registry, logger, SearchPolicy::default())
     }
 

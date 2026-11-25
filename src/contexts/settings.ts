@@ -1,7 +1,9 @@
 import { createContext, useContext } from "react";
 
+export type SettingsTab = "search" | "general" | "diagnostics";
+
 export interface SettingsDialogContextValue {
-  openSettings: () => void;
+  openSettings: (initialTab?: SettingsTab) => void;
   openAbout: () => void;
 }
 

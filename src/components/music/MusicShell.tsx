@@ -1,22 +1,34 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { NavLink, useLocation, useNavigate } from "react-router";
 import {
+  AlertCircle,
   Download,
   Home,
   Library,
   ListMusic,
   Music2,
+  Pause,
   Play,
+  Repeat1,
   Repeat2,
   Shuffle,
   SkipBack,
   SkipForward,
-  Volume2,
-  VolumeX,
   type LucideIcon,
 } from "lucide-react";
 
 import { useI18n } from "@/composables";
+import { CoverImage } from "@/components/music/CoverImage";
+import { QueueList } from "@/components/music/QueueList";
+import { PlayerVolume } from "@/components/music/PlayerVolume";
+import { detailPath, formatDuration } from "@/components/music/search-model";
+import { playbackErrorMessageKey } from "@/components/music/playback-error";
 import { Tooltip } from "@/components/framework/Tooltip";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -26,6 +38,19 @@ import {
   HoverCardTrigger,
 } from "@/components/ui/hover-card";
 import { Slider } from "@/components/ui/slider";
+import {
+  clearPlaybackQueue,
+  seekPlayback,
+  setPlaybackMode,
+} from "@/lib/music-api";
+import {
+  playNextTrack,
+  playPreviousTrack,
+  runPlaybackCommand,
+  togglePlayback,
+  usePlayback,
+  usePlaybackProgress,
+} from "@/lib/playback-store";
 import { cn } from "@/lib/utils";
 
 interface NavigationItem {
@@ -94,11 +119,13 @@ function PlayerButton({
   children,
   disabled = false,
   onClick,
+  pressed,
 }: {
   label: string;
   children: ReactNode;
   disabled?: boolean;
   onClick?: () => void;
+  pressed?: boolean;
 }) {
   return (
     <Tooltip content={label}>
@@ -107,8 +134,12 @@ function PlayerButton({
           type="button"
           variant="ghost"
           size="icon"
-          className="size-8"
+          className={cn(
+            "size-8",
+            pressed && "bg-accent text-accent-foreground"
+          )}
           aria-label={label}
+          aria-pressed={pressed}
           disabled={disabled}
           onClick={onClick}
         >
@@ -121,6 +152,7 @@ function PlayerButton({
 
 function QueueHoverCard() {
   const { t } = useI18n();
+  const { queue } = usePlayback();
 
   return (
     <HoverCard openDelay={200} closeDelay={150}>
@@ -149,12 +181,21 @@ function QueueHoverCard() {
             {t("Music.queue.emptyDescription")}
           </p>
         </div>
-        <div className="flex min-h-36 flex-col items-center justify-center gap-3 px-6 text-center">
-          <ListMusic className="text-muted-foreground size-7" />
-          <p className="text-sm font-medium">{t("Music.queue.empty")}</p>
-        </div>
+        {queue.items.length > 0 ? (
+          <ScrollArea className="h-64">
+            <QueueList compact />
+          </ScrollArea>
+        ) : (
+          <QueueList compact />
+        )}
         <div className="border-t p-3">
-          <Button type="button" variant="outline" className="w-full" disabled>
+          <Button
+            type="button"
+            variant="outline"
+            className="w-full"
+            disabled={queue.items.length === 0}
+            onClick={() => void runPlaybackCommand(clearPlaybackQueue)}
+          >
             {t("Music.queue.clear")}
           </Button>
         </div>
@@ -166,11 +207,70 @@ function QueueHoverCard() {
 function PlayerBar() {
   const { t } = useI18n();
   const navigate = useNavigate();
-  const [volume, setVolume] = useState(70);
-  const [muted, setMuted] = useState(false);
+  const snapshot = usePlayback();
+  const progress = usePlaybackProgress();
+  const [seekValue, setSeekValue] = useState<number | null>(null);
+  const [seekCommitted, setSeekCommitted] = useState(false);
+  const { playback, queue, error } = snapshot;
+  const playbackFailure = error ?? playback.error;
+  const playbackFailureMessage = playbackFailure
+    ? t(playbackErrorMessageKey(playbackFailure))
+    : "";
+  const current =
+    queue.items.find(
+      (item) =>
+        item.track.id.source === playback.track?.source &&
+        item.track.id.nativeId === playback.track?.nativeId
+    ) ?? (queue.currentIndex === null ? null : queue.items[queue.currentIndex]);
+  const track = current?.track ?? null;
+  const hasTrack = playback.track !== null || track !== null;
+  const playing = ["playing", "resolving", "buffering"].includes(
+    playback.state
+  );
+  const durationMs = progress.durationMs || track?.durationMs || 0;
+  const seekPositionMs =
+    seekValue === null ? null : Math.round((seekValue / 1000) * durationMs);
+  const progressValue =
+    seekValue ??
+    (durationMs > 0 ? (progress.positionMs / durationMs) * 1000 : 0);
+  const repeatLabel = t(`Music.player.mode.${queue.mode}`);
+
+  useEffect(() => {
+    setSeekValue(null);
+    setSeekCommitted(false);
+  }, [playback.track?.nativeId, playback.track?.source]);
+
+  useEffect(() => {
+    if (!seekCommitted || seekValue === null || seekPositionMs === null) return;
+    if (
+      playbackFailure ||
+      playback.state === "idle" ||
+      playback.state === "error"
+    ) {
+      setSeekValue(null);
+      setSeekCommitted(false);
+      return;
+    }
+    if (
+      progress.stateVersion === playback.stateVersion &&
+      Math.abs(progress.positionMs - seekPositionMs) <= 500
+    ) {
+      setSeekValue(null);
+      setSeekCommitted(false);
+    }
+  }, [
+    playback.state,
+    playback.stateVersion,
+    playbackFailure,
+    progress.positionMs,
+    progress.stateVersion,
+    seekCommitted,
+    seekPositionMs,
+    seekValue,
+  ]);
 
   return (
-    <footer className="bg-background grid h-20 shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-4 border-t px-4">
+    <footer className="bg-background grid h-20 shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-4 border-t px-4 max-[700px]:gap-2 max-[700px]:px-2">
       <div className="flex min-w-0 items-center gap-3">
         <Tooltip content={t("Music.nav.nowPlaying")}>
           <span className="inline-flex shrink-0">
@@ -178,71 +278,131 @@ function PlayerBar() {
               type="button"
               variant="ghost"
               size="icon"
-              className="bg-muted text-muted-foreground hover:bg-accent size-12 rounded-md disabled:opacity-100"
+              className="bg-muted text-muted-foreground hover:bg-accent size-12 overflow-hidden rounded-md p-0 disabled:opacity-100"
               aria-label={t("Music.nav.nowPlaying")}
-              disabled
+              disabled={!track}
               onClick={() => navigate("/now-playing")}
             >
-              <Music2 className="size-5" />
+              {track ? (
+                <CoverImage
+                  source={track.id.source}
+                  url={track.album?.coverUrl ?? null}
+                  kind="track"
+                  className="size-full"
+                />
+              ) : (
+                <Music2 className="size-5" />
+              )}
             </Button>
           </span>
         </Tooltip>
         <div className="min-w-0">
           <p className="truncate text-sm font-medium">
-            {t("Music.player.noTrack")}
+            {track?.title ?? t("Music.player.noTrack")}
           </p>
-          <p className="text-muted-foreground truncate text-xs">oaic</p>
+          <p className="text-muted-foreground truncate text-xs">
+            {track?.artists.map((artist) => artist.name).join(", ") || "oaic"}
+          </p>
         </div>
       </div>
 
       <div className="flex w-64 flex-col items-center gap-1.5 max-[700px]:w-52">
         <div className="flex items-center gap-1">
-          <PlayerButton label={t("Music.player.shuffle")} disabled>
+          <PlayerButton
+            label={t("Music.player.shuffle")}
+            disabled={queue.items.length === 0}
+            pressed={queue.mode === "shuffle"}
+            onClick={() =>
+              void runPlaybackCommand(() =>
+                setPlaybackMode(
+                  queue.mode === "shuffle" ? "sequential" : "shuffle"
+                )
+              )
+            }
+          >
             <Shuffle />
           </PlayerButton>
-          <PlayerButton label={t("Music.player.previous")} disabled>
+          <PlayerButton
+            label={t("Music.player.previous")}
+            disabled={queue.items.length === 0}
+            onClick={() => void playPreviousTrack()}
+          >
             <SkipBack />
           </PlayerButton>
-          <PlayerButton label={t("Music.player.play")} disabled>
-            <Play />
+          <PlayerButton
+            label={playing ? t("Music.player.pause") : t("Music.player.play")}
+            disabled={queue.items.length === 0}
+            onClick={() => void togglePlayback(snapshot)}
+          >
+            {playing ? <Pause /> : <Play />}
           </PlayerButton>
-          <PlayerButton label={t("Music.player.next")} disabled>
+          <PlayerButton
+            label={t("Music.player.next")}
+            disabled={queue.items.length === 0}
+            onClick={() => void playNextTrack()}
+          >
             <SkipForward />
           </PlayerButton>
-          <PlayerButton label={t("Music.player.repeat")} disabled>
-            <Repeat2 />
+          <PlayerButton
+            label={repeatLabel}
+            disabled={queue.items.length === 0}
+            pressed={queue.mode === "loop" || queue.mode === "repeat_one"}
+            onClick={() => {
+              const mode =
+                queue.mode === "repeat_one"
+                  ? "sequential"
+                  : queue.mode === "loop"
+                    ? "repeat_one"
+                    : "loop";
+              void runPlaybackCommand(() => setPlaybackMode(mode));
+            }}
+          >
+            {queue.mode === "repeat_one" ? <Repeat1 /> : <Repeat2 />}
           </PlayerButton>
         </div>
         <div className="text-muted-foreground flex w-full items-center gap-2 text-xs tabular-nums">
-          <span>0:00</span>
+          <span>{formatDuration(seekPositionMs ?? progress.positionMs)}</span>
           <Slider
             aria-label={t("Music.player.progress")}
-            value={[0]}
-            max={100}
-            disabled
+            value={[progressValue]}
+            onValueChange={([value]) => {
+              setSeekCommitted(false);
+              setSeekValue(value);
+            }}
+            onValueCommit={([value]) => {
+              setSeekCommitted(true);
+              setSeekValue(value);
+              void runPlaybackCommand(() =>
+                seekPlayback(Math.round((value / 1000) * durationMs))
+              );
+            }}
+            max={1000}
+            disabled={!hasTrack || durationMs === 0}
             className="h-3 flex-1"
           />
-          <span>0:00</span>
+          <span>{formatDuration(durationMs)}</span>
         </div>
       </div>
 
       <div className="flex min-w-0 items-center justify-end gap-1">
-        <PlayerButton
-          label={muted ? t("Music.player.unmute") : t("Music.player.mute")}
-          onClick={() => setMuted((value) => !value)}
-        >
-          {muted || volume === 0 ? <VolumeX /> : <Volume2 />}
-        </PlayerButton>
-        <Slider
-          aria-label={t("Music.player.volume")}
-          value={[muted ? 0 : volume]}
-          onValueChange={([value]) => {
-            setVolume(value);
-            setMuted(value === 0);
-          }}
-          max={100}
-          className="mr-2 w-20 max-[900px]:hidden"
-        />
+        {playbackFailure ? (
+          <Tooltip content={playbackFailureMessage}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="text-destructive size-8"
+              aria-label={playbackFailureMessage}
+              disabled={!track}
+              onClick={() => {
+                if (track) navigate(detailPath("track", track.id));
+              }}
+            >
+              <AlertCircle className="size-4" />
+            </Button>
+          </Tooltip>
+        ) : null}
+        <PlayerVolume volume={snapshot.volume} />
         <QueueHoverCard />
       </div>
     </footer>

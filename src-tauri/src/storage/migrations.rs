@@ -9,10 +9,11 @@ struct Migration {
     sql: &'static str,
 }
 
-const MIGRATIONS: &[Migration] = &[Migration {
-    version: 1,
-    name: "initial_music_schema",
-    sql: r#"
+const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "initial_music_schema",
+        sql: r#"
         CREATE TABLE tracks (
             source TEXT NOT NULL CHECK (source IN ('netease', 'qq')),
             native_id TEXT NOT NULL,
@@ -153,7 +154,89 @@ const MIGRATIONS: &[Migration] = &[Migration {
         CREATE INDEX play_history_played_at_idx
             ON play_history(played_at_ms DESC);
     "#,
-}];
+    },
+    Migration {
+        version: 2,
+        name: "user_library_snapshots",
+        sql: r#"
+        CREATE TABLE library_snapshots (
+            source TEXT NOT NULL CHECK (source IN ('netease', 'qq')),
+            account_id TEXT NOT NULL,
+            kind TEXT NOT NULL CHECK (
+                kind IN ('profile', 'playlists', 'favorites', 'history')
+            ),
+            page INTEGER NOT NULL CHECK (page >= 0),
+            page_limit INTEGER NOT NULL CHECK (page_limit >= 0),
+            payload_json TEXT NOT NULL CHECK (json_valid(payload_json)),
+            synced_at_ms INTEGER NOT NULL CHECK (synced_at_ms >= 0),
+            PRIMARY KEY (source, account_id, kind, page, page_limit)
+        ) STRICT;
+
+        CREATE INDEX library_snapshots_synced_at_idx
+            ON library_snapshots(source, account_id, synced_at_ms DESC);
+    "#,
+    },
+    Migration {
+        version: 3,
+        name: "local_playlist_tracks",
+        sql: r#"
+        ALTER TABLE playlists
+            ADD COLUMN updated_at_ms INTEGER NOT NULL DEFAULT 0;
+
+        ALTER TABLE playlist_items
+            ADD COLUMN track_json TEXT NOT NULL DEFAULT '{}'
+            CHECK (json_valid(track_json));
+
+        CREATE INDEX playlists_local_updated_at_idx
+            ON playlists(owner_type, updated_at_ms DESC)
+            WHERE owner_type = 'local';
+    "#,
+    },
+    Migration {
+        version: 4,
+        name: "download_jobs",
+        sql: r#"
+        CREATE TABLE download_jobs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            track_source TEXT NOT NULL CHECK (track_source IN ('netease', 'qq')),
+            track_native_id TEXT NOT NULL,
+            track_json TEXT NOT NULL CHECK (json_valid(track_json)),
+            requested_quality TEXT NOT NULL CHECK (
+                requested_quality IN ('standard', 'high', 'lossless')
+            ),
+            state TEXT NOT NULL CHECK (
+                state IN (
+                    'queued', 'downloading', 'paused',
+                    'completed', 'failed', 'cancelled'
+                )
+            ),
+            downloaded_bytes INTEGER NOT NULL DEFAULT 0
+                CHECK (downloaded_bytes >= 0),
+            total_bytes INTEGER CHECK (total_bytes >= 0),
+            quality_json TEXT CHECK (
+                quality_json IS NULL OR json_valid(quality_json)
+            ),
+            file_name TEXT,
+            error_json TEXT CHECK (error_json IS NULL OR json_valid(error_json)),
+            created_at_ms INTEGER NOT NULL CHECK (created_at_ms >= 0),
+            updated_at_ms INTEGER NOT NULL CHECK (updated_at_ms >= 0)
+        ) STRICT;
+
+        CREATE INDEX download_jobs_created_at_idx
+            ON download_jobs(created_at_ms DESC, id DESC);
+        CREATE INDEX download_jobs_state_idx
+            ON download_jobs(state, created_at_ms, id);
+    "#,
+    },
+    Migration {
+        version: 5,
+        name: "download_job_directories",
+        sql: r#"
+        ALTER TABLE download_jobs
+            ADD COLUMN directory_path TEXT NOT NULL DEFAULT '';
+    "#,
+    },
+];
 
 pub(super) fn migrate(connection: &mut Connection) -> Result<(), StorageError> {
     let current_version: u32 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;

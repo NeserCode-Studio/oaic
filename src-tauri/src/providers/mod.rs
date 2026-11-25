@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-mod async_util;
+pub(crate) mod async_util;
 pub mod catalog;
 pub(crate) mod lyrics;
 pub mod media;
@@ -22,7 +22,7 @@ pub use media::{MediaResolutionRequest, MediaResolutionService, ResolvedMedia};
 pub use provider::{
     AlbumDetail, ArtistDetail, MusicProvider, Page, PageRequest, PlaylistDetail,
     ProviderCapabilities, ProviderCapability, ProviderFuture, SearchKind, SearchRequest,
-    SearchResults,
+    SearchResults, UserPlaylists,
 };
 pub use registry::{ProviderDescriptor, ProviderRegistry};
 

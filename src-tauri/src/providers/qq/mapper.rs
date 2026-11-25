@@ -18,6 +18,8 @@ use crate::{
     },
 };
 
+const FALLBACK_MEDIA_DOMAIN: &str = "https://isure.stream.qqmusic.qq.com/";
+
 pub(super) fn map_search(
     body: &Value,
     kind: SearchKind,
@@ -70,25 +72,32 @@ pub(super) fn map_media_resolution(
         })?;
     let result = info["result"].as_i64().unwrap_or_default();
     if result != 0 {
+        if result == 104_003 && requested_quality != QualityLevel::Standard {
+            return Err(quality_unavailable(MusicSource::Qq));
+        }
         let kind = if result == 104_003 {
             AppErrorKind::Forbidden
         } else {
             AppErrorKind::Protocol
         };
-        let mut error = AppError::new(
-            kind,
-            format!("qq_media_result_{result}"),
-            "QQ Music rejected the media request",
-        )
-        .with_provider(MusicSource::Qq);
+        let code = if result == 104_003 {
+            "qq_media_access_denied".to_string()
+        } else {
+            format!("qq_media_result_{result}")
+        };
+        let mut error = AppError::new(kind, code, "QQ Music rejected the media request")
+            .with_provider(MusicSource::Qq);
         error.retryable = false;
         return Err(error);
     }
     let Some(path) = info["purl"].as_str().filter(|value| !value.is_empty()) else {
         return Err(quality_unavailable(MusicSource::Qq));
     };
-    let domain = media_domain(body)?;
-    let url = MediaUrl::parse(MusicSource::Qq, &format!("{domain}{path}"))?;
+    let url = if path.starts_with("https://") || path.starts_with("http://") {
+        MediaUrl::parse(MusicSource::Qq, path)?
+    } else {
+        MediaUrl::parse(MusicSource::Qq, &format!("{}{path}", media_domain(body)))?
+    };
     let filename = info["filename"].as_str().unwrap_or_default();
     let (level, format, bitrate) = if filename.starts_with("F000") {
         (QualityLevel::Lossless, "flac", None)
@@ -119,29 +128,17 @@ pub(super) fn map_media_resolution(
     })
 }
 
-fn media_domain(body: &Value) -> Result<&str, AppError> {
-    let domains = body
-        .pointer("/req_0/data/sip")
-        .and_then(Value::as_array)
-        .ok_or_else(|| {
-            media_protocol_error(
-                MusicSource::Qq,
-                "qq_media_domain_missing",
-                "QQ Music media domain is missing",
-            )
-        })?;
+fn media_domain(body: &Value) -> &str {
+    let domains = body.pointer("/req_0/data/sip").and_then(Value::as_array);
     domains
-        .iter()
-        .filter_map(Value::as_str)
-        .find(|domain| !domain.starts_with("http://ws"))
-        .or_else(|| domains.iter().find_map(Value::as_str))
-        .ok_or_else(|| {
-            media_protocol_error(
-                MusicSource::Qq,
-                "qq_media_domain_missing",
-                "QQ Music media domain is missing",
-            )
+        .and_then(|domains| {
+            domains
+                .iter()
+                .filter_map(Value::as_str)
+                .find(|domain| !domain.starts_with("http://ws"))
         })
+        .or_else(|| domains.and_then(|domains| domains.iter().find_map(Value::as_str)))
+        .unwrap_or(FALLBACK_MEDIA_DOMAIN)
 }
 
 pub(super) fn map_artist_detail(body: &Value, page: PageRequest) -> Result<ArtistDetail, AppError> {
@@ -403,12 +400,14 @@ fn map_qualities(value: &Value) -> Vec<AudioQuality> {
 
 fn map_availability(value: &Value) -> Availability {
     let pay = value.get("pay").unwrap_or(value);
-    let vip = pay
+    let Some(vip) = pay
         .get("payplay")
         .or_else(|| pay.get("pay_play"))
         .or_else(|| pay.get("pay_status"))
         .and_then(Value::as_i64)
-        .unwrap_or_default();
+    else {
+        return Availability::Unknown;
+    };
     let paid_album = pay
         .get("payalbum")
         .or_else(|| pay.get("price_album"))
@@ -544,6 +543,16 @@ mod tests {
     }
 
     #[test]
+    fn missing_qq_playback_permissions_are_not_reported_as_available() {
+        let mut track = search_track();
+        track["pay"] = json!({ "payalbum": 0 });
+        assert_eq!(
+            map_track(&track).expect("map track").availability,
+            Availability::Unknown
+        );
+    }
+
+    #[test]
     fn rejects_unsupported_category_search_instead_of_mapping_aggregate_results() {
         let aggregate = json!({ "data": {
             "song": { "list": [search_track()], "totalnum": 1 },
@@ -663,5 +672,29 @@ mod tests {
             SourceTrackId::new(MusicSource::Qq, "track_mid").expect("ID")
         )
         .is_err());
+    }
+
+    #[test]
+    fn uses_the_verified_cdn_fallback_when_sip_is_empty() {
+        let body = json!({
+            "req_0": {
+                "data": {
+                    "expiration": 120,
+                    "sip": [],
+                    "midurlinfo": [{
+                        "result": 0,
+                        "filename": "M500track_mid.mp3",
+                        "purl": "media.mp3?sign=synthetic"
+                    }]
+                }
+            }
+        });
+        let id = SourceTrackId::new(MusicSource::Qq, "track_mid").expect("track ID");
+        let media =
+            map_media_resolution(&body, id, QualityLevel::Standard).expect("map media without sip");
+        assert_eq!(
+            media.url.as_str(),
+            "https://isure.stream.qqmusic.qq.com/media.mp3?sign=synthetic"
+        );
     }
 }

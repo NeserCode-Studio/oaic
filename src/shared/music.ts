@@ -42,6 +42,7 @@ export interface AlbumSummary {
 }
 
 export type Availability =
+  | "unknown"
   | "available"
   | "vip_only"
   | "region_blocked"
@@ -69,6 +70,26 @@ export interface Track {
   availability: Availability;
 }
 
+export type AccountAccessState =
+  "logged_out" | "stored" | "expired" | "unknown";
+
+export type TrackRestriction =
+  | "none"
+  | "login_required"
+  | "session_expired"
+  | "vip_required"
+  | "region_blocked"
+  | "copyright_blocked"
+  | "unavailable"
+  | "unsupported";
+
+export interface TrackAccess {
+  source: MusicSource;
+  accountState: AccountAccessState;
+  restriction: TrackRestriction;
+  canAttempt: boolean;
+}
+
 export interface Artist {
   id: SourceId;
   name: string;
@@ -93,6 +114,85 @@ export interface Playlist {
   ownerName: string | null;
   trackCount: number | null;
   kind: PlaylistKind;
+}
+
+export interface LocalPlaylist {
+  id: string;
+  name: string;
+  trackCount: number;
+  updatedAtMs: number;
+}
+
+export interface UserProfile {
+  id: SourceId;
+  nickname: string;
+  avatarUrl: string | null;
+  signature: string | null;
+  level: number | null;
+  listenSongs: number | null;
+  followingCount: number | null;
+  followerCount: number | null;
+  playlistCount: number | null;
+  vipType: number | null;
+  vipLevel: number | null;
+  vipExperience: number | null;
+}
+
+export interface UserPlaylists {
+  playlists: Page<Playlist>;
+  favoritePlaylistId: SourceId | null;
+}
+
+export interface PlayHistoryEntry {
+  track: Track;
+  playCount: number;
+  playedAtMs: number | null;
+}
+
+export type DownloadState =
+  "queued" | "downloading" | "paused" | "completed" | "failed" | "cancelled";
+
+export interface DownloadJob {
+  id: number;
+  track: Track;
+  requestedQuality: QualityLevel;
+  directory: string;
+  state: DownloadState;
+  downloadedBytes: number;
+  totalBytes: number | null;
+  quality: AudioQuality | null;
+  fileName: string | null;
+  error: AppError | null;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface DownloadSettings {
+  directory: string;
+  availableBytes: number;
+}
+
+export interface DownloadEvent {
+  version: number;
+  payload: DownloadJob;
+}
+
+export interface CacheStats {
+  capacityBytes: number;
+  usedBytes: number;
+  entries: number;
+}
+
+export interface CacheOverview {
+  metadata: CacheStats;
+  audio: CacheStats;
+}
+
+export interface LibrarySnapshot<T> {
+  data: T;
+  syncedAtMs: number;
+  stale: boolean;
+  warning: AppError | null;
 }
 
 export interface LyricLine {
@@ -163,17 +263,33 @@ export interface PlaylistDetail {
   tracks: Page<Track>;
 }
 
+export interface LocalPlaylistDetail {
+  playlist: LocalPlaylist;
+  tracks: Page<Track>;
+}
+
 export interface CoverImage {
   dataUrl: string;
 }
 
 export type QueueItemState = "pending" | "loading" | "ready" | "failed";
 
+export type PlaybackMode = "sequential" | "loop" | "repeat_one" | "shuffle";
+
 export interface QueueItem {
   queueId: number;
   track: Track;
   addedAtMs: number;
   state: QueueItemState;
+}
+
+export interface QueueSnapshot {
+  revision: number;
+  items: QueueItem[];
+  currentIndex: number | null;
+  positionMs: number;
+  mode: PlaybackMode;
+  nextQueueId: number;
 }
 
 export type MatchMethod =
@@ -186,6 +302,19 @@ export interface SourceTrackLink {
   confidence: number;
   userConfirmed: boolean;
   createdAtMs: number;
+}
+
+export type MatchConfidence = "high" | "medium";
+
+export interface TrackMatchCandidate {
+  track: Track;
+  confidence: number;
+  level: MatchConfidence;
+}
+
+export interface TrackMatchResults {
+  source: MusicSource;
+  candidates: TrackMatchCandidate[];
 }
 
 export interface VersionedEvent<T> {
@@ -216,6 +345,23 @@ export interface PlaybackProgressEvent {
   bufferedMs: number;
 }
 
+export interface PlaybackSnapshot {
+  version: number;
+  stateVersion: number;
+  commandVersion: number;
+  state: PlaybackState;
+  track: SourceTrackId | null;
+  error: AppError | null;
+  positionMs: number;
+  durationMs: number;
+}
+
+export interface PlaybackSnapshotResponse {
+  playback: PlaybackSnapshot;
+  queue: QueueSnapshot;
+  volume: number;
+}
+
 export interface QueueChangedEvent {
   revision: number;
   currentIndex: number | null;
@@ -230,6 +376,10 @@ export interface ProviderStatusEvent {
 
 export type AccountConnectionState = "logged_out" | "stored" | "expired";
 
+export interface LocalSessionStatus {
+  state: "not_stored" | "stored" | "expired";
+}
+
 export interface AccountStatusEvent {
   provider: MusicSource;
   state: AccountConnectionState;
@@ -241,4 +391,9 @@ export const MUSIC_EVENTS = {
   queueChanged: "queue://changed",
   providerStatus: "provider://status",
   accountStatus: "account://status",
+  downloadProgress: "download://progress",
+} as const;
+
+export const MUSIC_UI_EVENTS = {
+  accountChanged: "oaic:account-changed",
 } as const;

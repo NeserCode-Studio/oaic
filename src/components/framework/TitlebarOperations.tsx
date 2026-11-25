@@ -1,9 +1,10 @@
 import { Tooltip } from "./Tooltip";
+import ThemePaletteHoverCard from "./ThemePaletteHoverCard";
+import AccountHoverCard from "@/components/accounts/AccountHoverCard";
 
-import { Minus, X, Sun, Moon, Paperclip, Square, Copy } from "lucide-react";
-import { ThemeContext } from "@/contexts/theme";
+import { Minus, X, Pin, Square, Copy } from "lucide-react";
 import { Separator } from "../ui/separator";
-import { useContext, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { useLocalStorageState } from "ahooks";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
@@ -14,16 +15,6 @@ import { createLogger } from "@/lib/logger";
 const log = createLogger("Titlebar");
 
 const currentWindow = getCurrentWindow();
-
-export function ThemeIcon() {
-  const { theme } = useContext(ThemeContext);
-
-  if (theme === "dark") {
-    return <Sun className="titlebar-op-icon" />;
-  } else {
-    return <Moon className="titlebar-op-icon" />;
-  }
-}
 
 /** 最大化状态变化时的图标 */
 export function MaximizeIcon({ maximized }: { maximized: boolean }) {
@@ -60,7 +51,6 @@ async function toggleMaximize(): Promise<boolean> {
 
 export default function TitlebarOperations() {
   const { t } = useI18n();
-  const { theme, setThemeMode } = useContext(ThemeContext);
   const [alwaysOnTop, setAlwaysOnTop] = useLocalStorageState(
     "app-always-on-top",
     {
@@ -96,6 +86,7 @@ export default function TitlebarOperations() {
   return (
     <>
       <div className="inline-flex h-full w-fit flex-row items-center justify-center">
+        <AccountHoverCard />
         <Separator
           orientation="vertical"
           className="bg-border mx-0.5 h-1/2 rounded transition-colors duration-100 ease-in-out"
@@ -109,19 +100,10 @@ export default function TitlebarOperations() {
               void currentWindow.setAlwaysOnTop(next);
             }}
           >
-            <Paperclip className="titlebar-op-icon" />
+            <Pin className="titlebar-op-icon" />
           </span>
         </Tooltip>
-        <Tooltip content={t("Titlebar.operations.theme.tooltip")}>
-          <span
-            className="titlebar-op"
-            onMouseUp={() => {
-              setThemeMode(theme === "dark" ? "light" : "dark");
-            }}
-          >
-            <ThemeIcon />
-          </span>
-        </Tooltip>
+        <ThemePaletteHoverCard />
         <Tooltip content={t("Titlebar.operations.minimize.tooltip")}>
           <span
             className="titlebar-op"

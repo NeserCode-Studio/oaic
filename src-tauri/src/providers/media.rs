@@ -125,9 +125,14 @@ impl MediaResolutionService {
     pub fn new(
         logger: Option<Arc<RuntimeLogger>>,
         qq_session: Option<crate::security::session::AccountSession>,
+        netease_session_store: Option<crate::security::session::AccountSessionStore>,
     ) -> Result<Self, AppError> {
         let mut registry = ProviderRegistry::default();
-        registry.register(super::netease::NeteaseClient::new()?)?;
+        let netease = match netease_session_store {
+            Some(store) => super::netease::NeteaseClient::with_session_store(store)?,
+            None => super::netease::NeteaseClient::new()?,
+        };
+        registry.register(netease)?;
         registry.register(super::qq::QqClient::with_session(qq_session)?)?;
         Ok(Self::with_registry(registry, logger))
     }

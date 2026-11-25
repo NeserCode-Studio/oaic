@@ -20,6 +20,7 @@ pub struct AlbumSummary {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Availability {
+    Unknown,
     Available,
     VipOnly,
     RegionBlocked,
@@ -101,6 +102,84 @@ pub struct Playlist {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct LocalPlaylist {
+    pub id: String,
+    pub name: String,
+    pub track_count: u64,
+    pub updated_at_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserProfile {
+    pub id: SourceId,
+    pub nickname: String,
+    pub avatar_url: Option<String>,
+    pub signature: Option<String>,
+    pub level: Option<u32>,
+    pub listen_songs: Option<u32>,
+    pub following_count: Option<u32>,
+    pub follower_count: Option<u32>,
+    pub playlist_count: Option<u32>,
+    pub vip_type: Option<i64>,
+    pub vip_level: Option<u32>,
+    pub vip_experience: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayHistoryEntry {
+    pub track: Track,
+    pub play_count: u32,
+    pub played_at_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DownloadState {
+    Queued,
+    Downloading,
+    Paused,
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadJob {
+    pub id: u64,
+    pub track: Track,
+    pub requested_quality: QualityLevel,
+    pub directory: String,
+    pub state: DownloadState,
+    pub downloaded_bytes: u64,
+    pub total_bytes: Option<u64>,
+    pub quality: Option<AudioQuality>,
+    pub file_name: Option<String>,
+    pub error: Option<super::AppError>,
+    pub created_at_ms: u64,
+    pub updated_at_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadSettings {
+    pub directory: String,
+    pub available_bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibrarySnapshot<T> {
+    pub data: T,
+    pub synced_at_ms: u64,
+    pub stale: bool,
+    pub warning: Option<super::AppError>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct LyricLine {
     pub position_ms: Option<u64>,
     pub text: String,
@@ -131,6 +210,39 @@ pub struct QueueItem {
     pub track: Track,
     pub added_at_ms: u64,
     pub state: QueueItemState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlaybackMode {
+    Sequential,
+    Loop,
+    RepeatOne,
+    Shuffle,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QueueSnapshot {
+    pub revision: u64,
+    pub items: Vec<QueueItem>,
+    pub current_index: Option<usize>,
+    pub position_ms: u64,
+    pub mode: PlaybackMode,
+    pub next_queue_id: u64,
+}
+
+impl Default for QueueSnapshot {
+    fn default() -> Self {
+        Self {
+            revision: 0,
+            items: Vec::new(),
+            current_index: None,
+            position_ms: 0,
+            mode: PlaybackMode::Sequential,
+            next_queue_id: 1,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

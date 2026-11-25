@@ -5,15 +5,16 @@ use serde_json::{json, Value};
 
 use crate::{
     domain::{
-        model::{Lyrics, QualityLevel, Track},
+        model::{Lyrics, PlayHistoryEntry, QualityLevel, Track, UserProfile},
         AppError, AppErrorKind, MusicSource, SourceId, SourceTrackId,
     },
     providers::{
         media::{MediaResolutionRequest, ResolvedMedia},
         AlbumDetail, ArtistDetail, MusicProvider, Page, PageRequest, PlaylistDetail,
         ProviderCapabilities, ProviderCapability, ProviderFuture, SearchKind, SearchRequest,
-        SearchResults,
+        SearchResults, UserPlaylists,
     },
+    security::session::AccountSessionStore,
 };
 
 use super::{crypto, mapper, BASE_URL, WEAPI_USER_AGENT};
@@ -22,11 +23,19 @@ const API_BASE_URL: &str = "https://interface.music.163.com";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 
+struct AccountContext {
+    id: String,
+    cookie: String,
+    csrf: String,
+}
+
 #[derive(Clone)]
 pub struct NeteaseClient {
     client: reqwest::Client,
     api_base_url: String,
     web_base_url: String,
+    session_store: Option<AccountSessionStore>,
+    use_xeapi_media: bool,
 }
 
 impl NeteaseClient {
@@ -38,10 +47,45 @@ impl NeteaseClient {
         )
     }
 
+    pub fn with_session_store(session_store: AccountSessionStore) -> Result<Self, AppError> {
+        Self::with_media_options(
+            API_BASE_URL.to_string(),
+            BASE_URL.to_string(),
+            REQUEST_TIMEOUT,
+            Some(session_store),
+            true,
+        )
+    }
+
     fn with_base_urls(
         api_base_url: String,
         web_base_url: String,
         request_timeout: Duration,
+    ) -> Result<Self, AppError> {
+        Self::with_base_urls_and_session_store(api_base_url, web_base_url, request_timeout, None)
+    }
+
+    fn with_base_urls_and_session_store(
+        api_base_url: String,
+        web_base_url: String,
+        request_timeout: Duration,
+        session_store: Option<AccountSessionStore>,
+    ) -> Result<Self, AppError> {
+        Self::with_media_options(
+            api_base_url,
+            web_base_url,
+            request_timeout,
+            session_store,
+            false,
+        )
+    }
+
+    fn with_media_options(
+        api_base_url: String,
+        web_base_url: String,
+        request_timeout: Duration,
+        session_store: Option<AccountSessionStore>,
+        use_xeapi_media: bool,
     ) -> Result<Self, AppError> {
         let client = reqwest::Client::builder()
             .cookie_store(false)
@@ -52,6 +96,8 @@ impl NeteaseClient {
             client,
             api_base_url,
             web_base_url,
+            session_store,
+            use_xeapi_media,
         })
     }
 
@@ -100,6 +146,113 @@ impl NeteaseClient {
             ]);
         send(request).await
     }
+
+    async fn post_account_weapi(
+        &self,
+        path: &str,
+        mut payload: Value,
+        account: &AccountContext,
+    ) -> Result<Value, AppError> {
+        payload["csrf_token"] = Value::String(account.csrf.clone());
+        payload["e_r"] = Value::Bool(false);
+        let form = crypto::encrypt(&payload)
+            .map_err(|_| transport_error(AppErrorKind::Internal, "netease_crypto_error"))?;
+        let request = self
+            .client
+            .post(weapi_url(&self.web_base_url, path)?)
+            .header(reqwest::header::REFERER, BASE_URL)
+            .header(reqwest::header::USER_AGENT, WEAPI_USER_AGENT)
+            .header(reqwest::header::COOKIE, &account.cookie)
+            .form(&[
+                ("params", form.params.as_str()),
+                ("encSecKey", form.enc_sec_key.as_str()),
+            ]);
+        send(request).await
+    }
+
+    #[cfg(windows)]
+    fn require_account(&self) -> Result<AccountContext, AppError> {
+        let store = self.session_store.as_ref().ok_or_else(|| {
+            transport_error(AppErrorKind::Unauthorized, "netease_session_required")
+        })?;
+        let session = store
+            .load("netease")
+            .map_err(|_| {
+                transport_error(AppErrorKind::Unauthorized, "netease_session_unavailable")
+            })?
+            .ok_or_else(|| {
+                transport_error(AppErrorKind::Unauthorized, "netease_session_required")
+            })?;
+        let id = session
+            .field("account_id")
+            .filter(|value| !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
+            .ok_or_else(|| transport_error(AppErrorKind::Unauthorized, "netease_session_invalid"))?
+            .to_string();
+        let music_u = session
+            .field("music_u")
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| {
+                transport_error(AppErrorKind::Unauthorized, "netease_session_invalid")
+            })?;
+        let csrf = session.field("csrf").unwrap_or_default().to_string();
+        let mut cookie = format!("MUSIC_U={music_u}");
+        if !csrf.is_empty() {
+            cookie.push_str(&format!("; __csrf={csrf}"));
+        }
+        Ok(AccountContext { id, cookie, csrf })
+    }
+
+    #[cfg(not(windows))]
+    fn require_account(&self) -> Result<AccountContext, AppError> {
+        Err(transport_error(
+            AppErrorKind::Unauthorized,
+            "netease_session_required",
+        ))
+    }
+
+    async fn post_media(&self, path: &str, payload: Value) -> Result<Value, AppError> {
+        let request = self
+            .client
+            .post(format!("{}{path}", self.api_base_url))
+            .header(reqwest::header::REFERER, BASE_URL)
+            .header(reqwest::header::USER_AGENT, WEAPI_USER_AGENT)
+            .form(&payload);
+        let request = if let Some(cookie) = self.account_cookie()? {
+            request.header(reqwest::header::COOKIE, cookie)
+        } else {
+            request
+        };
+        send(request).await
+    }
+
+    #[cfg(windows)]
+    fn account_cookie(&self) -> Result<Option<String>, AppError> {
+        let Some(store) = &self.session_store else {
+            return Ok(None);
+        };
+        let session = store.load("netease").map_err(|_| {
+            transport_error(AppErrorKind::Unauthorized, "netease_session_unavailable")
+        })?;
+        let Some(session) = session else {
+            return Ok(None);
+        };
+        let music_u = session
+            .field("music_u")
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| {
+                transport_error(AppErrorKind::Unauthorized, "netease_session_invalid")
+            })?;
+        let mut cookie = format!("MUSIC_U={music_u}");
+        if let Some(csrf) = session.field("csrf").filter(|value| !value.is_empty()) {
+            cookie.push_str(&format!("; __csrf={csrf}"));
+        }
+        Ok(Some(cookie))
+    }
+
+    #[cfg(not(windows))]
+    fn account_cookie(&self) -> Result<Option<String>, AppError> {
+        Ok(None)
+    }
 }
 
 impl MusicProvider for NeteaseClient {
@@ -119,6 +272,7 @@ impl MusicProvider for NeteaseClient {
             ProviderCapability::PlaylistDetail,
             ProviderCapability::Lyrics,
             ProviderCapability::MediaResolution,
+            ProviderCapability::UserLibrary,
         ])
     }
 
@@ -234,19 +388,164 @@ impl MusicProvider for NeteaseClient {
         })
     }
 
+    fn user_profile(&self) -> ProviderFuture<'_, UserProfile> {
+        Box::pin(async move {
+            let account = self.require_account()?;
+            let body = self
+                .post_account_weapi("/api/w/nuser/account/get", json!({}), &account)
+                .await?;
+            let profile = mapper::map_user_profile(&body)?;
+            let detail = self
+                .post_account_weapi(
+                    &format!("/api/v1/user/detail/{}", account.id),
+                    json!({}),
+                    &account,
+                )
+                .await;
+            let mut profile = match detail {
+                Ok(body) => mapper::map_user_profile(&body),
+                Err(_) => Ok(profile),
+            }?;
+            if let Ok(body) = self
+                .post_account_weapi(
+                    "/api/music-vip-membership/front/vip/info",
+                    json!({}),
+                    &account,
+                )
+                .await
+            {
+                profile = mapper::merge_user_vip_info(profile, &body);
+            }
+            Ok(profile)
+        })
+    }
+
+    fn user_playlists(&self, page: PageRequest) -> ProviderFuture<'_, UserPlaylists> {
+        Box::pin(async move {
+            page.validate()?;
+            let account = self.require_account()?;
+            let body = self
+                .post_account_weapi(
+                    "/api/user/playlist",
+                    json!({
+                        "uid": account.id,
+                        "limit": page.limit,
+                        "offset": page.offset(),
+                        "includeVideo": true
+                    }),
+                    &account,
+                )
+                .await?;
+            mapper::map_user_playlists(&body, page, &account.id)
+        })
+    }
+
+    fn favorites(&self, page: PageRequest) -> ProviderFuture<'_, Page<Track>> {
+        Box::pin(async move {
+            page.validate()?;
+            let account = self.require_account()?;
+            let body = self
+                .post_account_weapi(
+                    "/api/user/playlist",
+                    json!({
+                        "uid": account.id,
+                        "limit": 50,
+                        "offset": 0,
+                        "includeVideo": true
+                    }),
+                    &account,
+                )
+                .await?;
+            let id = mapper::map_favorite_playlist_id(&body)?;
+            let id = numeric_source_id(&id)?;
+            let body = self
+                .post_account_weapi(
+                    "/api/v6/playlist/detail",
+                    json!({ "id": id, "n": 100000, "s": 8 }),
+                    &account,
+                )
+                .await?;
+            let (ids, total) = mapper::map_playlist_track_page(&body, page)?;
+            let numeric_ids = ids
+                .iter()
+                .map(|id| parse_numeric_id(id))
+                .collect::<Result<Vec<_>, _>>()?;
+            let mut items = self.track_details(&numeric_ids).await?;
+            items.sort_by_key(|track| {
+                track
+                    .id
+                    .native_id
+                    .parse::<u64>()
+                    .ok()
+                    .and_then(|id| numeric_ids.iter().position(|candidate| *candidate == id))
+                    .unwrap_or(numeric_ids.len())
+            });
+            Ok(Page::new(items, page, Some(total)))
+        })
+    }
+
+    fn play_history(&self, page: PageRequest) -> ProviderFuture<'_, Page<PlayHistoryEntry>> {
+        Box::pin(async move {
+            page.validate()?;
+            let account = self.require_account()?;
+            let body = self
+                .post_account_weapi(
+                    "/api/v1/play/record",
+                    json!({ "uid": account.id, "type": 1 }),
+                    &account,
+                )
+                .await?;
+            mapper::map_play_history(&body, page)
+        })
+    }
+
     fn resolve_media(&self, request: MediaResolutionRequest) -> ProviderFuture<'_, ResolvedMedia> {
         Box::pin(async move {
             let id = numeric_track_id(&request.id)?;
-            let bitrate = netease_bitrate(request.quality);
-            let body = self
-                .post_api(
+            let body = if self.use_xeapi_media {
+                let store = self.session_store.clone().ok_or_else(|| {
+                    transport_error(AppErrorKind::Internal, "netease_session_store_missing")
+                })?;
+                let quality = request.quality;
+                tauri::async_runtime::spawn_blocking(move || {
+                    let client =
+                        super::NeteaseDeviceClient::with_session_store(store).map_err(|_| {
+                            transport_error(
+                                AppErrorKind::Unavailable,
+                                "netease_media_device_unavailable",
+                            )
+                        })?;
+                    let response =
+                        client
+                            .resolve_media(id, netease_level(quality))
+                            .map_err(|_| {
+                                transport_error(
+                                    AppErrorKind::Unavailable,
+                                    "netease_media_v1_unavailable",
+                                )
+                            })?;
+                    let status = StatusCode::from_u16(response.status)
+                        .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+                    if !status.is_success() {
+                        return Err(http_error(status));
+                    }
+                    Ok(response.body)
+                })
+                .await
+                .map_err(|_| {
+                    transport_error(AppErrorKind::Internal, "netease_media_task_failed")
+                })??
+            } else {
+                let bitrate = netease_bitrate(request.quality);
+                self.post_media(
                     "/api/song/enhance/player/url",
                     json!({
                         "ids": format!("[{id}]"),
                         "br": bitrate
                     }),
                 )
-                .await?;
+                .await?
+            };
             mapper::map_media_resolution(&body, request.id, request.quality)
         })
     }
@@ -257,6 +556,14 @@ fn netease_bitrate(quality: QualityLevel) -> u64 {
         QualityLevel::Lossless => 999_000,
         QualityLevel::High => 320_000,
         _ => 128_000,
+    }
+}
+
+fn netease_level(quality: QualityLevel) -> &'static str {
+    match quality {
+        QualityLevel::Lossless => "lossless",
+        QualityLevel::High => "exhigh",
+        _ => "standard",
     }
 }
 
@@ -442,6 +749,13 @@ mod tests {
     }
 
     #[test]
+    fn xeapi_quality_levels_match_the_maintained_api() {
+        assert_eq!(netease_level(QualityLevel::Standard), "standard");
+        assert_eq!(netease_level(QualityLevel::High), "exhigh");
+        assert_eq!(netease_level(QualityLevel::Lossless), "lossless");
+    }
+
+    #[test]
     fn mock_media_resolution_sends_the_bitrate_and_maps_the_url() {
         let server = MockServer::start(MockResponse::json(
             200,
@@ -482,6 +796,118 @@ mod tests {
             serde_urlencoded::from_bytes(&requests[0].body).expect("form body");
         assert_eq!(form.get("ids").map(String::as_str), Some("[123]"));
         assert_eq!(form.get("br").map(String::as_str), Some("999000"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn media_resolution_reloads_account_session_without_restarting_the_client() {
+        use crate::security::session::AccountSession;
+        use std::{fs, path::PathBuf, process};
+
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join(".agent")
+            .join("tmp")
+            .join("netease-media-session-tests")
+            .join(process::id().to_string());
+        let _ = fs::remove_dir_all(&root);
+        let store = AccountSessionStore::new(&root).expect("create session store");
+        let server = MockServer::start(MockResponse::json(
+            200,
+            json!({
+                "code": 200,
+                "data": [{
+                    "code": 200,
+                    "url": "https://p1.music.126.net/media.mp3?sign=synthetic",
+                    "br": 128_000,
+                    "type": "mp3",
+                    "expi": 120
+                }]
+            }),
+        ));
+        let client = NeteaseClient::with_base_urls_and_session_store(
+            server.url(),
+            server.url(),
+            Duration::from_secs(1),
+            Some(store.clone()),
+        )
+        .expect("session-aware client");
+        let resolve = || {
+            let id = SourceTrackId::new(MusicSource::Netease, "123").expect("track ID");
+            tauri::async_runtime::block_on(client.resolve_media(MediaResolutionRequest {
+                id,
+                quality: QualityLevel::Standard,
+            }))
+            .expect("resolve media")
+        };
+
+        resolve();
+        let mut session = AccountSession::new("netease", 1_000, None).expect("new session");
+        session
+            .insert("music_u", "synthetic-account")
+            .expect("insert account token");
+        session
+            .insert("csrf", "synthetic-csrf")
+            .expect("insert CSRF token");
+        store.save(&session).expect("save account session");
+        resolve();
+        store.logout("netease").expect("remove account session");
+        resolve();
+
+        let requests = server.requests();
+        let cookie = |index: usize| {
+            requests[index]
+                .headers
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case("cookie"))
+                .map(|(_, value)| value.as_str())
+        };
+        assert_eq!(cookie(0), None);
+        let authenticated = cookie(1).expect("account cookie");
+        assert!(authenticated.contains("MUSIC_U=synthetic-account"));
+        assert!(authenticated.contains("__csrf=synthetic-csrf"));
+        assert_eq!(cookie(2), None);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn catalog_requests_remain_guest_with_a_stored_media_session() {
+        use crate::security::session::AccountSession;
+        use std::{fs, path::PathBuf, process};
+
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join(".agent")
+            .join("tmp")
+            .join("netease-catalog-session-tests")
+            .join(process::id().to_string());
+        let _ = fs::remove_dir_all(&root);
+        let store = AccountSessionStore::new(&root).expect("create session store");
+        let mut session = AccountSession::new("netease", 1_000, None).expect("new session");
+        session
+            .insert("music_u", "synthetic-account")
+            .expect("insert account token");
+        store.save(&session).expect("save account session");
+        let server = MockServer::start(MockResponse::json(
+            200,
+            json!({ "code": 200, "result": { "songs": [] } }),
+        ));
+        let client = NeteaseClient::with_base_urls_and_session_store(
+            server.url(),
+            server.url(),
+            Duration::from_secs(1),
+            Some(store),
+        )
+        .expect("session-aware client");
+        let request = SearchRequest::new("test", SearchKind::Track, PageRequest::default())
+            .expect("search request");
+        tauri::async_runtime::block_on(client.search(request)).expect("guest search");
+        assert!(server.requests()[0]
+            .headers
+            .iter()
+            .all(|(name, _)| !name.eq_ignore_ascii_case("cookie")));
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]

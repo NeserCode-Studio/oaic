@@ -312,7 +312,7 @@ html.dark[data-palette="aurora"] {
     @apply h-4 w-4 transition-transform duration-100 ease-in-out;
   }
   .titlebar-op.is-pinned .titlebar-op-icon {
-    @apply fill-success text-success rotate-135;
+    @apply text-success rotate-45;
   }
 }
 

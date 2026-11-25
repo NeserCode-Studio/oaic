@@ -4,7 +4,24 @@ import { getCurrentWindow, PhysicalSize } from "@tauri-apps/api/window";
 import { useI18n } from "@/composables";
 import { WindowUtils } from "@/lib/window.utils";
 
-import { Info, Settings, LogOut } from "lucide-react";
+import {
+  Info,
+  Settings,
+  LogOut,
+  Pause,
+  Play,
+  SkipBack,
+  SkipForward,
+} from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import { Tooltip } from "@/components/framework/Tooltip";
+import {
+  playNextTrack,
+  playPreviousTrack,
+  togglePlayback,
+  usePlayback,
+} from "@/lib/playback-store";
 
 type MenuAction = "about" | "settings" | "quit";
 
@@ -17,6 +34,7 @@ const menuItems: { action: MenuAction; icon: typeof Info; labelKey: string }[] =
 
 export default function TrayMenu() {
   const { t } = useI18n();
+  const playback = usePlayback();
   const trayWin = useRef(getCurrentWindow());
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -66,11 +84,74 @@ export default function TrayMenu() {
     await win.hide();
   }, []);
 
+  const current =
+    playback.queue.currentIndex === null
+      ? null
+      : playback.queue.items[playback.queue.currentIndex];
+  const playing = ["playing", "resolving", "buffering"].includes(
+    playback.playback.state
+  );
+  const disabled = playback.queue.items.length === 0;
+
   return (
     <div
       ref={menuRef}
       className="bg-popover text-popover-foreground w-full select-none"
     >
+      <div className="border-b px-3 py-3">
+        <p className="truncate text-sm font-medium">
+          {current?.track.title ?? t("Music.player.noTrack")}
+        </p>
+        <p className="text-muted-foreground mt-0.5 truncate text-xs">
+          {current?.track.artists.map((artist) => artist.name).join(", ") ||
+            "oaic"}
+        </p>
+        <div className="mt-2 flex items-center justify-center gap-1">
+          <Tooltip content={t("Music.player.previous")}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="size-8"
+              aria-label={t("Music.player.previous")}
+              disabled={disabled}
+              onClick={() => void playPreviousTrack()}
+            >
+              <SkipBack />
+            </Button>
+          </Tooltip>
+          <Tooltip
+            content={playing ? t("Music.player.pause") : t("Music.player.play")}
+          >
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="size-8"
+              aria-label={
+                playing ? t("Music.player.pause") : t("Music.player.play")
+              }
+              disabled={disabled}
+              onClick={() => void togglePlayback(playback)}
+            >
+              {playing ? <Pause /> : <Play />}
+            </Button>
+          </Tooltip>
+          <Tooltip content={t("Music.player.next")}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="size-8"
+              aria-label={t("Music.player.next")}
+              disabled={disabled}
+              onClick={() => void playNextTrack()}
+            >
+              <SkipForward />
+            </Button>
+          </Tooltip>
+        </div>
+      </div>
       <div className="py-1">
         {menuItems.map((item, index) => {
           const Icon = item.icon;

@@ -6,7 +6,7 @@ use crate::{
     domain::{
         model::{
             Album, AlbumSummary, Artist, ArtistSummary, AudioQuality, Availability, Lyrics,
-            Playlist, PlaylistKind, QualityLevel, Track,
+            PlayHistoryEntry, Playlist, PlaylistKind, QualityLevel, Track, UserProfile,
         },
         AppError, AppErrorKind, MusicSource, SourceId, SourceTrackId,
     },
@@ -15,7 +15,7 @@ use crate::{
         media::{
             media_expiry_ms, media_protocol_error, quality_unavailable, MediaUrl, ResolvedMedia,
         },
-        AlbumDetail, ArtistDetail, Page, PageRequest, SearchKind, SearchResults,
+        AlbumDetail, ArtistDetail, Page, PageRequest, SearchKind, SearchResults, UserPlaylists,
     },
 };
 
@@ -75,7 +75,18 @@ pub(super) fn map_media_resolution(
                 "media result is missing",
             )
         })?;
-    if data["code"].as_i64().unwrap_or(200) != 200 {
+    let result_code = data["code"].as_i64().unwrap_or(200);
+    if data["fee"].as_i64() == Some(1) && (result_code != 200 || data["url"].is_null()) {
+        let mut error = AppError::new(
+            AppErrorKind::Forbidden,
+            "netease_vip_required",
+            "Netease Music requires an account entitlement to play this track",
+        )
+        .with_provider(MusicSource::Netease);
+        error.retryable = false;
+        return Err(error);
+    }
+    if result_code != 200 {
         return Err(media_protocol_error(
             MusicSource::Netease,
             "netease_media_unavailable",
@@ -191,6 +202,151 @@ pub(super) fn map_lyrics(body: &Value, track_id: SourceTrackId) -> Lyrics {
         translation: parse_lrc(body.pointer("/tlyric/lyric").and_then(Value::as_str)),
         romanization: parse_lrc(body.pointer("/romalrc/lyric").and_then(Value::as_str)),
     }
+}
+
+pub(super) fn map_user_profile(body: &Value) -> Result<UserProfile, AppError> {
+    let profile = body.get("profile").unwrap_or(body);
+    let id = if profile.get("userId").is_some() {
+        native_id(profile.get("userId"))?
+    } else {
+        native_id(body.pointer("/account/id"))?
+    };
+    let nickname = profile
+        .get("nickname")
+        .or_else(|| body.pointer("/account/userName"))
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| protocol_error("user nickname is missing"))?;
+    Ok(UserProfile {
+        id: SourceId::new(MusicSource::Netease, id)
+            .map_err(|_| protocol_error("user ID is invalid"))?,
+        nickname: nickname.to_string(),
+        avatar_url: image_url(profile, &["avatarUrl"]),
+        signature: optional_string(profile.get("signature")),
+        level: optional_u32(body.get("level")),
+        listen_songs: optional_u32(body.get("listenSongs")),
+        following_count: optional_u32(profile.get("follows")),
+        follower_count: optional_u32(profile.get("followeds")),
+        playlist_count: optional_u32(profile.get("playlistCount")),
+        vip_type: profile
+            .get("vipType")
+            .or_else(|| body.pointer("/account/vipType"))
+            .and_then(Value::as_i64),
+        vip_level: optional_u32(profile.get("vipLevel").or_else(|| body.get("vipLevel"))),
+        vip_experience: optional_u64(
+            profile
+                .get("vipExperience")
+                .or_else(|| body.get("vipExperience")),
+        ),
+    })
+}
+
+pub(super) fn merge_user_vip_info(mut profile: UserProfile, body: &Value) -> UserProfile {
+    let data = body.get("data").unwrap_or(body);
+    if let Some(level) = optional_u32(data.get("redVipLevel").or_else(|| data.get("level"))) {
+        profile.vip_level = Some(level);
+    }
+    if let Some(experience) = optional_u64(
+        data.get("redVipLevelScore")
+            .or_else(|| data.get("levelScore")),
+    ) {
+        profile.vip_experience = Some(experience);
+    }
+    profile
+}
+
+pub(super) fn map_user_playlists(
+    body: &Value,
+    page: PageRequest,
+    user_id: &str,
+) -> Result<UserPlaylists, AppError> {
+    let values = body
+        .get("playlist")
+        .and_then(Value::as_array)
+        .ok_or_else(|| protocol_error("user playlists are missing"))?;
+    let favorite_playlist_id = values
+        .iter()
+        .find(|value| value.get("specialType").and_then(Value::as_u64) == Some(5))
+        .map(source_id)
+        .transpose()?;
+    let total = body.get("total").and_then(Value::as_u64);
+    let mut playlists = Vec::new();
+    for value in page_slice(values, page) {
+        let mut playlist = map_playlist(value)?;
+        let owner_id = value
+            .get("userId")
+            .or_else(|| value.pointer("/creator/userId"))
+            .map(|value| native_id(Some(value)))
+            .transpose()?;
+        playlist.kind = if owner_id.as_deref() == Some(user_id) {
+            PlaylistKind::Owned
+        } else {
+            PlaylistKind::Subscribed
+        };
+        playlists.push(playlist);
+    }
+    let mut playlists = Page::new(playlists, page, total);
+    if let Some(has_more) = body.get("more").and_then(Value::as_bool) {
+        playlists.has_more = has_more;
+    }
+    Ok(UserPlaylists {
+        playlists,
+        favorite_playlist_id,
+    })
+}
+
+pub(super) fn map_favorite_playlist_id(body: &Value) -> Result<SourceId, AppError> {
+    body.get("playlist")
+        .and_then(Value::as_array)
+        .and_then(|values| {
+            values
+                .iter()
+                .find(|value| value.get("specialType").and_then(Value::as_u64) == Some(5))
+        })
+        .map(source_id)
+        .transpose()?
+        .ok_or_else(|| {
+            AppError::new(
+                AppErrorKind::NotFound,
+                "netease_favorites_missing",
+                "Netease Music did not return the liked-songs playlist",
+            )
+            .with_provider(MusicSource::Netease)
+        })
+}
+
+pub(super) fn map_play_history(
+    body: &Value,
+    page: PageRequest,
+) -> Result<Page<PlayHistoryEntry>, AppError> {
+    let values = body
+        .get("weekData")
+        .and_then(Value::as_array)
+        .or_else(|| body.get("allData").and_then(Value::as_array))
+        .ok_or_else(|| history_protocol_error("netease_history_missing"))?;
+    let total = values.len() as u64;
+    let mut items = Vec::new();
+    for value in page_slice(values, page) {
+        let track = map_track(
+            value
+                .get("song")
+                .ok_or_else(|| history_protocol_error("netease_history_track_missing"))?,
+        )
+        .map_err(|_| history_protocol_error("netease_history_track_invalid"))?;
+        items.push(PlayHistoryEntry {
+            track,
+            play_count: value
+                .get("playCount")
+                .and_then(Value::as_u64)
+                .and_then(|count| u32::try_from(count).ok())
+                .unwrap_or_default(),
+            played_at_ms: value
+                .get("playedAt")
+                .or_else(|| value.get("playTime"))
+                .and_then(Value::as_u64),
+        });
+    }
+    Ok(Page::new(items, page, Some(total)))
 }
 
 fn map_track(value: &Value) -> Result<Track, AppError> {
@@ -386,6 +542,10 @@ fn optional_u64(value: Option<&Value>) -> Option<u64> {
     value.and_then(Value::as_u64)
 }
 
+fn optional_u32(value: Option<&Value>) -> Option<u32> {
+    optional_u64(value).and_then(|value| u32::try_from(value).ok())
+}
+
 fn image_url(value: &Value, fields: &[&str]) -> Option<String> {
     fields
         .iter()
@@ -426,6 +586,15 @@ fn page_range(length: usize, page: PageRequest) -> Range<usize> {
 fn protocol_error(message: impl Into<String>) -> AppError {
     AppError::new(AppErrorKind::Protocol, "netease_protocol_error", message)
         .with_provider(MusicSource::Netease)
+}
+
+fn history_protocol_error(code: &str) -> AppError {
+    AppError::new(
+        AppErrorKind::Protocol,
+        code,
+        "Netease Music returned an unsupported play-history response",
+    )
+    .with_provider(MusicSource::Netease)
 }
 
 #[cfg(test)]
@@ -529,6 +698,19 @@ mod tests {
     }
 
     #[test]
+    fn maps_vip_media_rejection_to_a_stable_error() {
+        let body = json!({
+            "data": [{ "code": -110, "url": null, "fee": 1, "br": 0 }]
+        });
+        let id = SourceTrackId::new(MusicSource::Netease, "167691").expect("track ID");
+        let error = map_media_resolution(&body, id, QualityLevel::Lossless)
+            .expect_err("VIP media must not be treated as a transport failure");
+        assert_eq!(error.code, "netease_vip_required");
+        assert_eq!(error.kind, AppErrorKind::Forbidden);
+        assert!(!error.retryable);
+    }
+
+    #[test]
     fn maps_and_paginates_album_and_artist_details() {
         let album = map_album_detail(
             &json!({
@@ -607,5 +789,181 @@ mod tests {
         assert!(map_track_detail(&json!({ "songs": [] })).is_err());
         assert!(map_track(&json!({ "id": "../bad", "name": "Track" })).is_err());
         assert!(map_playlist_summary(&json!({})).is_err());
+    }
+
+    #[test]
+    fn maps_account_profile_without_exposing_session_material() {
+        let profile = map_user_profile(&json!({
+            "code": 200,
+            "level": 8,
+            "listenSongs": 1234,
+            "account": { "id": 123, "userName": "Account" },
+            "profile": {
+                "userId": 123,
+                "nickname": "Listener",
+                "avatarUrl": "https://p1.music.126.net/avatar.jpg",
+                "signature": "Notes",
+                "follows": 12,
+                "followeds": 34,
+                "playlistCount": 5,
+                "vipType": 11,
+                "vipLevel": 6,
+                "vipExperience": 4200
+            }
+        }))
+        .expect("map user profile");
+        assert_eq!(profile.id.native_id, "123");
+        assert_eq!(profile.nickname, "Listener");
+        assert_eq!(
+            profile.avatar_url.as_deref(),
+            Some("https://p1.music.126.net/avatar.jpg")
+        );
+        assert_eq!(profile.signature.as_deref(), Some("Notes"));
+        assert_eq!(profile.level, Some(8));
+        assert_eq!(profile.listen_songs, Some(1234));
+        assert_eq!(profile.following_count, Some(12));
+        assert_eq!(profile.follower_count, Some(34));
+        assert_eq!(profile.playlist_count, Some(5));
+        assert_eq!(profile.vip_type, Some(11));
+        assert_eq!(profile.vip_level, Some(6));
+        assert_eq!(profile.vip_experience, Some(4200));
+    }
+
+    #[test]
+    fn merges_vip_membership_details_without_replacing_identity() {
+        let profile = map_user_profile(&json!({
+            "account": { "id": 123, "userName": "Account", "vipType": 11 },
+            "profile": { "nickname": "Listener" }
+        }))
+        .expect("map base profile");
+        let profile = merge_user_vip_info(
+            profile,
+            &json!({
+                "code": 200,
+                "data": { "redVipLevel": 7, "redVipLevelScore": 5678 }
+            }),
+        );
+        assert_eq!(profile.id.native_id, "123");
+        assert_eq!(profile.nickname, "Listener");
+        assert_eq!(profile.vip_type, Some(11));
+        assert_eq!(profile.vip_level, Some(7));
+        assert_eq!(profile.vip_experience, Some(5678));
+    }
+
+    #[test]
+    fn maps_owned_subscribed_and_liked_playlists() {
+        let body = json!({
+            "code": 200,
+            "more": true,
+            "playlist": [
+                {
+                    "id": 1,
+                    "name": "Owned",
+                    "userId": 123,
+                    "creator": { "userId": 123, "nickname": "Listener" },
+                    "trackCount": 10
+                },
+                {
+                    "id": 2,
+                    "name": "Liked",
+                    "specialType": 5,
+                    "userId": 123,
+                    "creator": { "userId": 123, "nickname": "Listener" }
+                },
+                {
+                    "id": 3,
+                    "name": "Subscribed",
+                    "userId": 456,
+                    "creator": { "userId": 456, "nickname": "Other" }
+                }
+            ]
+        });
+        let result =
+            map_user_playlists(&body, PageRequest::new(1, 2).expect("page request"), "123")
+                .expect("map user playlists");
+        assert_eq!(result.playlists.items.len(), 2);
+        assert_eq!(result.playlists.items[0].kind, PlaylistKind::Owned);
+        assert_eq!(result.playlists.items[1].kind, PlaylistKind::Owned);
+        assert_eq!(
+            result.favorite_playlist_id.expect("liked ID").native_id,
+            "2"
+        );
+        assert!(result.playlists.has_more);
+        let second =
+            map_user_playlists(&body, PageRequest::new(2, 2).expect("page request"), "123")
+                .expect("map second page");
+        assert_eq!(second.playlists.items[0].kind, PlaylistKind::Subscribed);
+        assert_eq!(
+            map_favorite_playlist_id(&body)
+                .expect("favorite playlist")
+                .native_id,
+            "2"
+        );
+        assert!(map_favorite_playlist_id(&json!({ "playlist": [] })).is_err());
+    }
+
+    #[test]
+    fn maps_and_paginates_play_history_with_counts() {
+        let first = detail_track();
+        let mut second = detail_track();
+        second["id"] = json!(456);
+        second["name"] = json!("Second");
+        let history = map_play_history(
+            &json!({
+                "code": 200,
+                "allData": [
+                    { "song": first, "playCount": 12 },
+                    { "song": second, "playCount": 3, "playedAt": 1000 }
+                ]
+            }),
+            PageRequest::new(2, 1).expect("page request"),
+        )
+        .expect("map play history");
+        assert_eq!(history.total, Some(2));
+        assert!(!history.has_more);
+        assert_eq!(history.items.len(), 1);
+        assert_eq!(history.items[0].track.id.native_id, "456");
+        assert_eq!(history.items[0].track.availability, Availability::VipOnly);
+        assert_eq!(history.items[0].play_count, 3);
+        assert_eq!(history.items[0].played_at_ms, Some(1000));
+    }
+
+    #[test]
+    fn recent_play_history_reads_week_data_before_all_data() {
+        let mut recent = detail_track();
+        recent["id"] = json!(456);
+        recent["name"] = json!("Recent");
+        let history = map_play_history(
+            &json!({
+                "code": 200,
+                "allData": null,
+                "weekData": [{ "song": recent, "playCount": 2 }]
+            }),
+            PageRequest::default(),
+        )
+        .expect("map recent play history");
+        assert_eq!(history.total, Some(1));
+        assert_eq!(history.items[0].track.id.native_id, "456");
+        assert_eq!(history.items[0].track.title, "Recent");
+        assert_eq!(history.items[0].play_count, 2);
+
+        let fallback = map_play_history(
+            &json!({
+                "code": 200,
+                "weekData": null,
+                "allData": [{ "song": detail_track(), "playCount": 8 }]
+            }),
+            PageRequest::default(),
+        )
+        .expect("fall back when recent history is null");
+        assert_eq!(fallback.items[0].track.id.native_id, "123");
+        assert_eq!(fallback.items[0].play_count, 8);
+
+        let error = map_play_history(
+            &json!({ "code": 200, "allData": null, "weekData": null }),
+            PageRequest::default(),
+        )
+        .expect_err("missing history arrays");
+        assert_eq!(error.code, "netease_history_missing");
     }
 }

@@ -8,9 +8,8 @@ import {
   MenubarTrigger,
 } from "@/components/ui/menubar";
 
-import TitlebarOperations, {
-  ThemeIcon,
-} from "@/components/framework/TitlebarOperations";
+import TitlebarOperations from "@/components/framework/TitlebarOperations";
+import { ThemeModeIcon } from "@/components/framework/ThemeModeIcon";
 import { useContext } from "react";
 import { ThemeContext } from "@/contexts/theme";
 import { NavigatorContext } from "@/contexts/navigator";
@@ -63,7 +62,7 @@ export default function Titlebar() {
             <MenubarSeparator />
             <MenubarItem onSelect={toggleTheme}>
               {t("Titlebar.menu.turnto.theme")}
-              <ThemeIcon />
+              <ThemeModeIcon />
             </MenubarItem>
             <MenubarItem>{t("Titlebar.menu.turnto.exit")}</MenubarItem>
           </MenubarContent>

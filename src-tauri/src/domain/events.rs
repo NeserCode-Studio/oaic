@@ -10,6 +10,7 @@ pub const PLAYBACK_PROGRESS_EVENT: &str = "playback://progress";
 pub const QUEUE_CHANGED_EVENT: &str = "queue://changed";
 pub const PROVIDER_STATUS_EVENT: &str = "provider://status";
 pub const ACCOUNT_STATUS_EVENT: &str = "account://status";
+pub const DOWNLOAD_PROGRESS_EVENT: &str = "download://progress";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VersionedEvent<T> {

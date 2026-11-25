@@ -35,6 +35,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useI18n, useToast } from "@/composables";
+import { MUSIC_UI_EVENTS } from "@/shared/music";
 
 type QrPhase =
   | "idle"
@@ -74,6 +75,10 @@ const INITIAL_QR_STATUS: QrStatus = {
   code: null,
   detail: null,
 };
+
+function notifyAccountChanged() {
+  window.dispatchEvent(new Event(MUSIC_UI_EVENTS.accountChanged));
+}
 
 function qrIsActive(phase: QrPhase) {
   return ["creating", "waiting", "scanned", "verifying"].includes(phase);
@@ -140,7 +145,9 @@ export default function NeteaseLoginSetting() {
   }, [dialogOpen, qrActive, qrStatus.phase]);
 
   useEffect(() => {
-    if (qrStatus.phase === "succeeded") void refreshAccount();
+    if (qrStatus.phase === "succeeded") {
+      void refreshAccount().then(notifyAccountChanged);
+    }
   }, [qrStatus.phase, refreshAccount]);
 
   useEffect(() => {
@@ -233,6 +240,7 @@ export default function NeteaseLoginSetting() {
       const status = await invoke<LocalSessionStatus>("logout_netease_account");
       setSessionState(status.state);
       setLogoutOpen(false);
+      notifyAccountChanged();
       toast.success("Settings.items.netease-login.logout.succeeded");
     } catch {
       toast.error("Settings.items.netease-login.error");
@@ -255,7 +263,10 @@ export default function NeteaseLoginSetting() {
       });
       const success = result.code === 200 && result.persisted;
       setSmsFeedback({ action: "login", code: result.code, success });
-      if (success) await refreshAccount();
+      if (success) {
+        await refreshAccount();
+        notifyAccountChanged();
+      }
     } catch {
       toast.error("Settings.items.netease-login.error");
     } finally {

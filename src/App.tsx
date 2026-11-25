@@ -26,7 +26,7 @@ import { lifecycle } from "@/lifecycle";
 import SettingsDialog from "@/components/framework/SettingsDialog";
 import AboutDialog from "@/components/framework/AboutDialog";
 import MusicShell from "@/components/music/MusicShell";
-import { SettingsDialogContext } from "@/contexts/settings";
+import { SettingsDialogContext, type SettingsTab } from "@/contexts/settings";
 import { createLogger } from "@/lib/logger";
 
 const log = createLogger("App");
@@ -35,9 +35,11 @@ const MusicHome = lazy(() => import("@/views/music/Home"));
 const NowPlaying = lazy(() => import("@/views/music/NowPlaying"));
 const MusicLibrary = lazy(() => import("@/views/music/Library"));
 const MusicPlaylists = lazy(() => import("@/views/music/Playlists"));
+const MusicLocalPlaylistDetail = lazy(
+  () => import("@/views/music/LocalPlaylistDetail")
+);
 const MusicQueue = lazy(() => import("@/views/music/Queue"));
 const MusicDownloads = lazy(() => import("@/views/music/Downloads"));
-const MusicSettings = lazy(() => import("@/views/music/Settings"));
 const MusicDetail = lazy(() => import("@/views/music/Detail"));
 const Software = lazy(() => import("@/views/Software"));
 const Framework = lazy(() => import("@/views/Framework"));
@@ -75,7 +77,12 @@ function App() {
 
   /* 弹窗状态 */
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const openSettings = useCallback(() => setSettingsOpen(true), []);
+  const [settingsInitialTab, setSettingsInitialTab] =
+    useState<SettingsTab>("search");
+  const openSettings = useCallback((initialTab: SettingsTab = "search") => {
+    setSettingsInitialTab(initialTab);
+    setSettingsOpen(true);
+  }, []);
   const [aboutOpen, setAboutOpen] = useState(false);
   const openAbout = useCallback(() => setAboutOpen(true), []);
 
@@ -196,9 +203,12 @@ function App() {
                       />
                       <Route path="/library" element={<MusicLibrary />} />
                       <Route path="/playlists" element={<MusicPlaylists />} />
+                      <Route
+                        path="/local-playlist/:playlistId"
+                        element={<MusicLocalPlaylistDetail />}
+                      />
                       <Route path="/queue" element={<MusicQueue />} />
                       <Route path="/downloads" element={<MusicDownloads />} />
-                      <Route path="/settings" element={<MusicSettings />} />
                       <Route path="/software" element={<Software />} />
                       <Route path="/framework" element={<Framework />} />
                       <Route path="*" element={<MusicHome />} />
@@ -208,6 +218,7 @@ function App() {
               </main>
               <SettingsDialog
                 open={settingsOpen}
+                initialTab={settingsInitialTab}
                 onOpenChange={setSettingsOpen}
               />
               <AboutDialog open={aboutOpen} onOpenChange={setAboutOpen} />

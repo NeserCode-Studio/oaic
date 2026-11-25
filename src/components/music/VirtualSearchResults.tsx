@@ -4,6 +4,7 @@ import { useNavigate } from "react-router";
 
 import { Badge } from "@/components/ui/badge";
 import { Tooltip } from "@/components/framework/Tooltip";
+import { TrackContextMenu } from "@/components/music/TrackContextMenu";
 import { useI18n } from "@/composables";
 import {
   detailPath,
@@ -24,6 +25,12 @@ function SearchResultRow({ row }: { row: SearchRow }) {
   let subtitle = "";
   let trailing = "";
   let quality: string | null = null;
+  const availability =
+    row.kind === "track" &&
+    row.item.availability !== "available" &&
+    row.item.availability !== "unknown"
+      ? row.item.availability
+      : null;
   const coverUrl =
     row.kind === "track"
       ? (row.item.album?.coverUrl ?? null)
@@ -63,7 +70,7 @@ function SearchResultRow({ row }: { row: SearchRow }) {
         : "";
   }
 
-  return (
+  const content = (
     <button
       type="button"
       className="hover:bg-accent/50 focus-visible:ring-ring flex h-[72px] w-full min-w-0 items-center gap-3 border-b px-3 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
@@ -81,6 +88,11 @@ function SearchResultRow({ row }: { row: SearchRow }) {
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-2">
           <p className="min-w-0 truncate text-sm font-medium">{title}</p>
+          {availability ? (
+            <Badge variant="outline" className="shrink-0 px-1.5 text-[10px]">
+              {t(`Music.availability.${availability}`)}
+            </Badge>
+          ) : null}
           {quality ? (
             <Badge variant="outline" className="shrink-0 px-1.5 text-[10px]">
               {quality}
@@ -109,6 +121,12 @@ function SearchResultRow({ row }: { row: SearchRow }) {
         </Tooltip>
       </div>
     </button>
+  );
+
+  return row.kind === "track" ? (
+    <TrackContextMenu track={row.item}>{content}</TrackContextMenu>
+  ) : (
+    content
   );
 }
 
