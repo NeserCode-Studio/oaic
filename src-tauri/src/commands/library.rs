@@ -13,6 +13,29 @@ use crate::{
 use super::{require_main_window, CommandResult};
 
 #[tauri::command]
+pub fn export_library_json(
+    window: tauri::WebviewWindow,
+    service: tauri::State<'_, Arc<LibraryService>>,
+) -> CommandResult<Option<String>> {
+    require_main_window(&window)?;
+    let Some(directory) = crate::downloads::platform::pick_directory()? else {
+        return Ok(None);
+    };
+    let path = tauri::async_runtime::block_on(service.export_library(directory))?;
+    Ok(Some(path.to_string_lossy().into_owned()))
+}
+
+#[tauri::command]
+pub async fn import_library_json(
+    window: tauri::WebviewWindow,
+    service: tauri::State<'_, Arc<LibraryService>>,
+    content: String,
+) -> CommandResult<crate::domain::model::LibraryImportSummary> {
+    require_main_window(&window)?;
+    service.import_library(content).await
+}
+
+#[tauri::command]
 pub async fn get_user_profile(
     window: tauri::WebviewWindow,
     service: tauri::State<'_, Arc<LibraryService>>,

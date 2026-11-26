@@ -1,5 +1,7 @@
 use std::{
+    fs,
     future::Future,
+    path::{Path, PathBuf},
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -9,7 +11,10 @@ use serde::{de::DeserializeOwned, Serialize};
 use crate::{
     diagnostics::logging::{LogLevel, LogRecord, RuntimeLogger},
     domain::{
-        model::{LibrarySnapshot, LocalPlaylist, PlayHistoryEntry, Track, UserProfile},
+        model::{
+            LibraryExport, LibraryImportSummary, LibrarySnapshot, LocalPlaylist, PlayHistoryEntry,
+            Track, UserProfile,
+        },
         AppError, AppErrorKind, MusicSource, SourceTrackId,
     },
     providers::{
@@ -17,8 +22,10 @@ use crate::{
         ProviderRegistry, UserPlaylists,
     },
     security::session::AccountSessionStore,
-    storage::{Database, LibraryStore, LocalPlaylistStore},
+    storage::{Database, LibraryStore, LibraryTransferStore, LocalPlaylistStore},
 };
+
+const MAX_LIBRARY_TRANSFER_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -31,6 +38,7 @@ pub struct LibraryService {
     registry: ProviderRegistry,
     store: LibraryStore,
     local_store: LocalPlaylistStore,
+    transfer_store: LibraryTransferStore,
     session_store: Option<AccountSessionStore>,
     logger: Option<Arc<RuntimeLogger>>,
 }
@@ -51,7 +59,8 @@ impl LibraryService {
         Ok(Self {
             registry,
             store: LibraryStore::new(Arc::clone(&database)),
-            local_store: LocalPlaylistStore::new(database),
+            local_store: LocalPlaylistStore::new(Arc::clone(&database)),
+            transfer_store: LibraryTransferStore::new(Arc::clone(&database)),
             session_store,
             logger: Some(logger),
         })
@@ -214,6 +223,66 @@ impl LibraryService {
             )),
         })
         .await
+    }
+
+    pub async fn export_library(&self, directory: PathBuf) -> Result<PathBuf, AppError> {
+        let store = self.transfer_store.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            if !directory.is_absolute() {
+                return Err(AppError::invalid_input(
+                    "the library export directory must be an absolute path",
+                ));
+            }
+            if !directory.is_dir() {
+                return Err(AppError::invalid_input(
+                    "the library export directory is unavailable",
+                ));
+            }
+            let export = store.export()?;
+            let payload = serde_json::to_vec_pretty(&export).map_err(|_| {
+                AppError::new(
+                    AppErrorKind::Storage,
+                    "library_export_serialize_failed",
+                    "the library export could not be serialized",
+                )
+            })?;
+            if payload.len() > MAX_LIBRARY_TRANSFER_BYTES {
+                return Err(AppError::new(
+                    AppErrorKind::InvalidInput,
+                    "library_export_too_large",
+                    "the library export is too large",
+                ));
+            }
+            let now = now_ms();
+            let destination = unique_export_path(&directory, now)?;
+            let temporary = directory.join(format!(".oaic-library-{now:020}.tmp"));
+            fs::write(&temporary, &payload)?;
+            fs::rename(&temporary, &destination)?;
+            Ok(destination)
+        })
+        .await
+        .map_err(|_| AppError::internal("library export task failed"))?
+    }
+
+    pub async fn import_library(&self, content: String) -> Result<LibraryImportSummary, AppError> {
+        if content.len() > MAX_LIBRARY_TRANSFER_BYTES {
+            return Err(AppError::new(
+                AppErrorKind::InvalidInput,
+                "library_import_too_large",
+                "the library import file is too large",
+            ));
+        }
+        let export: LibraryExport = serde_json::from_str(&content).map_err(|_| {
+            AppError::new(
+                AppErrorKind::InvalidInput,
+                "library_import_json_invalid",
+                "the library import file is not valid",
+            )
+        })?;
+        let store = self.transfer_store.clone();
+        tauri::async_runtime::spawn_blocking(move || store.import(&export))
+            .await
+            .map_err(|_| AppError::internal("library import task failed"))?
     }
 
     async fn run_local<T>(
@@ -379,9 +448,48 @@ fn now_ms() -> u64 {
         .as_millis() as u64
 }
 
+fn unique_export_path(directory: &Path, now: u64) -> Result<PathBuf, AppError> {
+    let stem = format!("oaic-library-{now}");
+    for index in 1..=1_000_u32 {
+        let file_name = if index == 1 {
+            format!("{stem}.json")
+        } else {
+            format!("{stem}-{index}.json")
+        };
+        let destination = directory.join(file_name);
+        if destination.exists() {
+            continue;
+        }
+        return Ok(destination);
+    }
+    Err(AppError::storage(
+        "a unique library export file name could not be allocated",
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct TestDir(PathBuf);
+
+    impl TestDir {
+        fn new(name: &str) -> Self {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("..")
+                .join(".agent/tmp/library-tests")
+                .join(format!("{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).expect("test directory");
+            Self(path)
+        }
+    }
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
 
     #[test]
     fn unsupported_library_is_not_hidden_by_cached_data() {
@@ -455,5 +563,41 @@ mod tests {
         drop(service);
         drop(logger);
         std::fs::remove_dir_all(root).expect("remove test logs");
+    }
+
+    #[test]
+    fn library_export_validates_directory_and_keeps_output_inside_it() {
+        let root = TestDir::new("export-path");
+        let logger = Arc::new(RuntimeLogger::new(&root.0).expect("test logger"));
+        let database = Arc::new(Database::in_memory().expect("in-memory database"));
+        let service = LibraryService::new(logger, database, None).expect("library service");
+
+        let relative_error = tauri::async_runtime::block_on(
+            service.export_library(PathBuf::from("relative-export")),
+        )
+        .expect_err("relative directory rejected");
+        assert_eq!(relative_error.kind, AppErrorKind::InvalidInput);
+
+        let blocked = root.0.join("blocked");
+        std::fs::write(&blocked, b"not a directory").expect("blocked path");
+        let unavailable_error =
+            tauri::async_runtime::block_on(service.export_library(blocked.clone()))
+                .expect_err("unavailable directory rejected");
+        assert_eq!(unavailable_error.kind, AppErrorKind::InvalidInput);
+
+        let destination = tauri::async_runtime::block_on(service.export_library(root.0.clone()))
+            .expect("export library");
+        assert_eq!(destination.parent(), Some(root.0.as_path()));
+        assert!(destination
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().starts_with("oaic-library-")));
+        let payload: LibraryExport =
+            serde_json::from_slice(&std::fs::read(&destination).expect("export file"))
+                .expect("export JSON");
+        assert_eq!(payload.version, 1);
+        assert!(std::fs::read_dir(&root.0)
+            .expect("export directory")
+            .filter_map(Result::ok)
+            .all(|entry| !entry.file_name().to_string_lossy().ends_with(".tmp")));
     }
 }

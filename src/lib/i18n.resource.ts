@@ -212,6 +212,12 @@ export const I18nTexts = {
       "Save the current Rust playback queue in order. Duplicate tracks already in the destination are skipped.",
     "Music.localPlaylists.save": "Save",
     "Music.localPlaylists.queueSaved": "Queue saved to local playlist",
+    "Music.localPlaylists.export": "Export local library",
+    "Music.localPlaylists.import": "Import local library",
+    "Music.localPlaylists.exported": "Local library exported",
+    "Music.localPlaylists.imported": "Local library imported",
+    "Music.localPlaylists.importSummary":
+      "{playlists} playlists, {tracks} tracks, {links} source links",
     "Music.track.add": "Add",
     "Music.track.playNext": "Play next",
     "Music.track.addToQueue": "Add to queue (end)",
@@ -414,6 +420,13 @@ export const I18nTexts = {
     "Settings.items.download-directory.success": "Download folder updated",
     "Settings.items.download-directory.error":
       "Unable to read or update the download folder",
+    "Settings.items.download-speed.title": "Download speed limit",
+    "Settings.items.download-speed.description":
+      "Applies to all active downloads. Zero means unlimited.",
+    "Settings.items.download-speed.unlimited": "Unlimited",
+    "Settings.items.download-speed.success": "Download speed limit updated",
+    "Settings.items.download-speed.error":
+      "Unable to update the download speed limit",
     "Settings.items.netease-login.action": "Log in",
     "Settings.items.netease-login.error":
       "Unable to complete the login request",
@@ -701,6 +714,12 @@ export const I18nTexts = {
       "按顺序保存当前 Rust 播放队列，目标歌单中已有的歌曲会自动去重。",
     "Music.localPlaylists.save": "保存",
     "Music.localPlaylists.queueSaved": "播放队列已保存到本地歌单",
+    "Music.localPlaylists.export": "导出本地库",
+    "Music.localPlaylists.import": "导入本地库",
+    "Music.localPlaylists.exported": "本地库已导出",
+    "Music.localPlaylists.imported": "本地库已导入",
+    "Music.localPlaylists.importSummary":
+      "{playlists} 个歌单，{tracks} 首歌曲，{links} 条跨来源关联",
     "Music.track.add": "加入",
     "Music.track.playNext": "下一首播放",
     "Music.track.addToQueue": "加入队列（队尾）",
@@ -889,6 +908,12 @@ export const I18nTexts = {
     "Settings.items.download-directory.available": "可用空间",
     "Settings.items.download-directory.success": "下载目录已更新",
     "Settings.items.download-directory.error": "无法读取或更新下载目录",
+    "Settings.items.download-speed.title": "下载限速",
+    "Settings.items.download-speed.description":
+      "作用于所有进行中的下载任务，0 表示不限速。",
+    "Settings.items.download-speed.unlimited": "不限速",
+    "Settings.items.download-speed.success": "下载限速已更新",
+    "Settings.items.download-speed.error": "无法更新下载限速",
     "Settings.items.netease-login.action": "登录",
     "Settings.items.netease-login.error": "无法完成登录请求",
     "Settings.items.netease-login.account.not_stored": "未登录",

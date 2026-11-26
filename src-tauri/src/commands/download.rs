@@ -26,6 +26,16 @@ pub fn choose_download_directory(
 }
 
 #[tauri::command]
+pub fn set_download_speed_limit(
+    window: tauri::WebviewWindow,
+    downloads: tauri::State<'_, Arc<DownloadManager>>,
+    bytes_per_second: u64,
+) -> CommandResult<DownloadSettings> {
+    require_main_window(&window)?;
+    downloads.set_speed_limit(bytes_per_second)
+}
+
+#[tauri::command]
 pub fn open_download_directory(
     window: tauri::WebviewWindow,
     downloads: tauri::State<'_, Arc<DownloadManager>>,

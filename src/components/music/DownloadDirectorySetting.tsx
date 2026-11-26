@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import {
   FolderOpen,
   FolderCog,
+  Gauge,
   HardDrive,
   Loader2,
   RefreshCw,
@@ -11,14 +12,19 @@ import { useI18n, useToast } from "@/composables";
 import { SettingItemGroup } from "@/components/SettingItems";
 import { Tooltip } from "@/components/framework/Tooltip";
 import { Button } from "@/components/ui/button";
+import { Slider } from "@/components/ui/slider";
 import {
   chooseDownloadDirectory,
   getDownloadSettings,
   openDownloadDirectory,
+  setDownloadSpeedLimit,
 } from "@/lib/music-api";
 import type { DownloadSettings } from "@/shared/music";
 
 type Action = "choose" | "open" | "refresh" | null;
+
+const BYTES_PER_MB = 1024 * 1024;
+const MAX_SPEED_MB_PER_SECOND = 100;
 
 function formatBytes(value: number) {
   if (value >= 1024 ** 3) return `${(value / 1024 ** 3).toFixed(1)} GB`;
@@ -26,10 +32,21 @@ function formatBytes(value: number) {
   return `${Math.max(0, Math.round(value / 1024))} KB`;
 }
 
+function speedValue(bytesPerSecond: number) {
+  return bytesPerSecond === 0
+    ? 0
+    : Math.min(
+        MAX_SPEED_MB_PER_SECOND,
+        Math.round(bytesPerSecond / BYTES_PER_MB)
+      );
+}
+
 export default function DownloadDirectorySetting({
   onChanged,
+  onSpeedLimitChanged,
 }: {
   onChanged?: () => void;
+  onSpeedLimitChanged?: () => void;
 }) {
   const { t } = useI18n();
   const { success, error } = useToast({ duration: 2000 });
@@ -37,12 +54,18 @@ export default function DownloadDirectorySetting({
   const [action, setAction] = useState<Action>(null);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
+  const [speed, setSpeed] = useState(0);
+  const [speedSaving, setSpeedSaving] = useState(false);
+  const [speedFailed, setSpeedFailed] = useState(false);
 
   useEffect(() => {
     let active = true;
     void getDownloadSettings()
       .then((value) => {
-        if (active) setSettings(value);
+        if (active) {
+          setSettings(value);
+          setSpeed(speedValue(value.speedLimitBytesPerSecond));
+        }
       })
       .catch(() => {
         if (active) setFailed(true);
@@ -59,7 +82,9 @@ export default function DownloadDirectorySetting({
     setAction("refresh");
     setFailed(false);
     try {
-      setSettings(await getDownloadSettings());
+      const value = await getDownloadSettings();
+      setSettings(value);
+      setSpeed(speedValue(value.speedLimitBytesPerSecond));
     } catch {
       error("Settings.items.download-directory.error");
     } finally {
@@ -97,7 +122,30 @@ export default function DownloadDirectorySetting({
     }
   };
 
+  const commitSpeed = async (next: number) => {
+    if (loading || speedSaving) return;
+    setSpeed(next);
+    setSpeedSaving(true);
+    setSpeedFailed(false);
+    try {
+      const value = await setDownloadSpeedLimit(next * BYTES_PER_MB);
+      setSettings(value);
+      setSpeed(speedValue(value.speedLimitBytesPerSecond));
+      onSpeedLimitChanged?.();
+      success("Settings.items.download-speed.success");
+    } catch {
+      setSpeedFailed(true);
+      error("Settings.items.download-speed.error");
+    } finally {
+      setSpeedSaving(false);
+    }
+  };
+
   const disabled = loading || action !== null;
+  const speedLabel =
+    speed === 0
+      ? t("Settings.items.download-speed.unlimited")
+      : `${speed} MB/s`;
 
   return (
     <SettingItemGroup title={t("Settings.groups.downloads.title")}>
@@ -177,6 +225,46 @@ export default function DownloadDirectorySetting({
         {failed ? (
           <p className="text-destructive mt-2 text-xs" role="alert">
             {t("Settings.items.download-directory.error")}
+          </p>
+        ) : null}
+      </div>
+
+      <div className="border-border/60 bg-card hover:border-border hover:bg-accent/30 rounded-xl border p-4 transition-colors">
+        <div className="flex items-start justify-between gap-4 max-[520px]:flex-col">
+          <div className="stack-1 min-w-0">
+            <p className="text-sm font-medium">
+              {t("Settings.items.download-speed.title")}
+            </p>
+            <p className="text-muted-xs">
+              {t("Settings.items.download-speed.description")}
+            </p>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <Gauge className="text-muted-foreground size-4" />
+            <span className="text-sm font-medium tabular-nums">
+              {speedLabel}
+            </span>
+          </div>
+        </div>
+        <div className="mt-4 flex items-center gap-3">
+          <Slider
+            aria-label={t("Settings.items.download-speed.title")}
+            value={[speed]}
+            onValueChange={([next]) => setSpeed(next)}
+            onValueCommit={([next]) => void commitSpeed(next)}
+            min={0}
+            max={MAX_SPEED_MB_PER_SECOND}
+            step={1}
+            disabled={loading || speedSaving}
+            className="min-w-0 flex-1"
+          />
+          {speedSaving ? (
+            <Loader2 className="text-muted-foreground size-4 shrink-0 animate-spin" />
+          ) : null}
+        </div>
+        {speedFailed ? (
+          <p className="text-destructive mt-2 text-xs" role="alert">
+            {t("Settings.items.download-speed.error")}
           </p>
         ) : null}
       </div>

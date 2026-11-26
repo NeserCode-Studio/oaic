@@ -134,6 +134,7 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-plugin-shell",
  "tracing",
+ "windows 0.61.3",
  "windows-sys 0.61.2",
  "x25519-dalek",
 ]

@@ -7,6 +7,7 @@ pub mod links;
 pub mod local_library;
 mod migrations;
 pub mod queue;
+mod transfer;
 
 pub use db::{Database, StorageError};
 pub use disk::{available_space, ensure_space};
@@ -16,3 +17,4 @@ pub use library::LibraryStore;
 pub use links::SourceTrackLinkStore;
 pub use local_library::LocalPlaylistStore;
 pub use queue::PlaybackQueueStore;
+pub use transfer::LibraryTransferStore;

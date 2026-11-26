@@ -109,6 +109,30 @@ pub struct LocalPlaylist {
     pub updated_at_ms: u64,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportedLocalPlaylist {
+    pub name: String,
+    pub tracks: Vec<Track>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryExport {
+    pub version: u32,
+    pub generated_at_ms: u64,
+    pub playlists: Vec<ExportedLocalPlaylist>,
+    pub source_links: Vec<SourceTrackLink>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryImportSummary {
+    pub playlists: usize,
+    pub tracks: usize,
+    pub source_links: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UserProfile {
@@ -167,6 +191,7 @@ pub struct DownloadJob {
 pub struct DownloadSettings {
     pub directory: String,
     pub available_bytes: u64,
+    pub speed_limit_bytes_per_second: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

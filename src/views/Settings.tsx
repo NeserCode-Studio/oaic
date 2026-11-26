@@ -80,6 +80,12 @@ const SETTING_INDEX: SettingIndexItem[] = [
     keywords: ["download", "folder", "directory", "下载", "目录", "空间"],
   },
   {
+    id: "download-speed",
+    group: "general",
+    labelKey: "Settings.items.download-speed.title",
+    keywords: ["download", "speed", "limit", "下载", "限速", "速度"],
+  },
+  {
     id: "log-level",
     group: "diagnostics",
     labelKey: "Settings.items.log-level.title",
@@ -469,6 +475,12 @@ export default function Settings({
                 recordChange(
                   "download-directory",
                   "Settings.items.download-directory.title"
+                )
+              }
+              onSpeedLimitChanged={() =>
+                recordChange(
+                  "download-speed",
+                  "Settings.items.download-speed.title"
                 )
               }
             />

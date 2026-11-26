@@ -7,7 +7,7 @@ use tauri::{
 };
 
 use access::TrackAccessService;
-use diagnostics::logging::RuntimeLogger;
+use diagnostics::logging::{LogLevel, LogRecord, RuntimeLogger};
 use domain::events::{
     DOWNLOAD_PROGRESS_EVENT, PLAYBACK_PROGRESS_EVENT, PLAYBACK_STATE_EVENT, QUEUE_CHANGED_EVENT,
 };
@@ -19,6 +19,7 @@ use providers::netease::NeteaseQrController;
 use providers::{media_fetch::MediaFetchService, CatalogService, MediaResolutionService};
 use security::session::AccountSessionStore;
 use storage::{Database, FileCache, DEFAULT_CACHE_CAPACITY_BYTES};
+use system::smtc::SmtcController;
 
 pub mod access;
 pub mod commands;
@@ -33,6 +34,7 @@ pub mod playback;
 pub mod providers;
 pub mod security;
 pub mod storage;
+pub mod system;
 
 #[tauri::command]
 fn greet(window: tauri::WebviewWindow, name: &str) -> Result<String, String> {
@@ -85,9 +87,14 @@ fn toggle_main_window(app: &tauri::AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let context = tauri::generate_context!();
+    #[cfg(windows)]
+    let app_id_result =
+        system::app_identity::set_process_app_user_model_id(&context.config().identifier);
+
     tauri::Builder::default()
         .manage(Arc::<NeteaseQrController>::default())
-        .setup(|app| {
+        .setup(move |app| {
             let log_directory = if cfg!(debug_assertions) {
                 commands::project_root().join(".agent/logs")
             } else {
@@ -96,6 +103,14 @@ pub fn run() {
             let runtime_logger = RuntimeLogger::new(log_directory)?;
             let _ = runtime_logger.info("app", "application started");
             let runtime_logger = Arc::new(runtime_logger);
+            #[cfg(windows)]
+            if let Err(error) = app_id_result {
+                let _ = runtime_logger.record(LogRecord::new(
+                    LogLevel::Warn,
+                    "system.app_identity",
+                    format!("process app user model id could not be set: {error}"),
+                ));
+            }
             let cache_directory = if cfg!(debug_assertions) {
                 commands::project_root().join(".agent/cache")
             } else {
@@ -152,13 +167,39 @@ pub fn run() {
                 Arc::clone(&media_fetcher),
                 Arc::clone(&database),
             )?);
+            let main_window = app
+                .get_webview_window("main")
+                .ok_or("the main window is unavailable")?;
+            let hwnd = main_window.hwnd()?;
+            let smtc = Arc::new(SmtcController::new(
+                hwnd,
+                Arc::downgrade(&playback),
+                Arc::clone(&runtime_logger),
+            )?);
+            let _ = smtc.update(&playback.snapshot(), &playback.queue_snapshot(), true);
+            app.manage(Arc::clone(&smtc));
+
             let event_app = app.handle().clone();
+            let event_engine = Arc::downgrade(&playback);
+            let event_smtc = Arc::clone(&smtc);
             playback.set_event_sink(Arc::new(move |event| {
                 let _ = event_app.emit(PLAYBACK_STATE_EVENT, event);
+                if let Some(engine) = event_engine.upgrade() {
+                    let playback = engine.snapshot();
+                    let queue = engine.queue_snapshot();
+                    let _ = event_smtc.update(&playback, &queue, true);
+                }
             }));
             let event_app = app.handle().clone();
+            let progress_engine = Arc::downgrade(&playback);
+            let progress_smtc = Arc::clone(&smtc);
             playback.set_progress_sink(Arc::new(move |event| {
                 let _ = event_app.emit(PLAYBACK_PROGRESS_EVENT, event);
+                if let Some(engine) = progress_engine.upgrade() {
+                    let playback = engine.snapshot();
+                    let queue = engine.queue_snapshot();
+                    let _ = progress_smtc.update(&playback, &queue, false);
+                }
             }));
             let event_app = app.handle().clone();
             playback.set_queue_event_sink(Arc::new(move |event| {
@@ -273,6 +314,7 @@ pub fn run() {
             commands::download::clear_finished_downloads,
             commands::download::get_download_settings,
             commands::download::choose_download_directory,
+            commands::download::set_download_speed_limit,
             commands::download::open_download_directory,
             commands::download::open_download_location,
             commands::download::start_download,
@@ -301,6 +343,8 @@ pub fn run() {
             commands::library::remove_local_playlist_track,
             commands::library::reorder_local_playlist_track,
             commands::library::save_queue_to_local_playlist,
+            commands::library::export_library_json,
+            commands::library::import_library_json,
             commands::matching::find_track_matches,
             commands::matching::get_track_links,
             commands::matching::confirm_track_match,
@@ -322,6 +366,6 @@ pub fn run() {
             commands::playback::set_playback_mode,
             commands::playback::set_playback_volume
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running tauri application");
 }

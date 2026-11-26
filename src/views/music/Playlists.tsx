@@ -1,12 +1,14 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import {
   AlertCircle,
   Cloud,
+  Download,
   HardDrive,
   Heart,
   ListMusic,
   Plus,
   RefreshCw,
+  Upload,
 } from "lucide-react";
 import { useNavigate } from "react-router";
 
@@ -24,12 +26,14 @@ import { SearchRowsSkeleton } from "@/components/music/VirtualSearchResults";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { useI18n } from "@/composables";
+import { useI18n, useToast } from "@/composables";
 import {
   asAppError,
   createLocalPlaylist,
+  exportLibraryJson,
   getNeteaseAccountStatus,
   getUserPlaylists,
+  importLibraryJson,
   listLocalPlaylists,
 } from "@/lib/music-api";
 import {
@@ -43,6 +47,7 @@ import {
 import { MusicEmptyState, MusicPage } from "./MusicPage";
 
 const PAGE_SIZE = 20;
+const MAX_LIBRARY_IMPORT_BYTES = 64 * 1024 * 1024;
 
 function CloudPlaylists({
   source,
@@ -254,11 +259,14 @@ function LocalPlaylists({ revision }: { revision: number }) {
 
 export default function MusicPlaylists() {
   const { t } = useI18n();
+  const toast = useToast({ duration: 2500 });
   const [view, setView] = useState<"cloud" | "local">("cloud");
   const [accountStateResolved, setAccountStateResolved] = useState(false);
   const [source, setSource] = useState<MusicSource>("netease");
   const [revision, setRevision] = useState(0);
   const [createOpen, setCreateOpen] = useState(false);
+  const [transferBusy, setTransferBusy] = useState(false);
+  const importInputRef = useRef<HTMLInputElement | null>(null);
   const refresh = () => setRevision((value) => value + 1);
 
   useEffect(() => {
@@ -290,6 +298,58 @@ export default function MusicPlaylists() {
       );
     };
   }, []);
+
+  async function exportLibrary() {
+    if (transferBusy) return;
+    setTransferBusy(true);
+    try {
+      const path = await exportLibraryJson();
+      if (path) {
+        toast.success("Music.localPlaylists.exported", {
+          description: path,
+        });
+      }
+    } catch (reason) {
+      toast.error("Music.localPlaylists.failed", {
+        description: asAppError(reason).code,
+      });
+    } finally {
+      setTransferBusy(false);
+    }
+  }
+
+  async function importLibrary(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (!file || transferBusy) {
+      event.target.value = "";
+      return;
+    }
+    setTransferBusy(true);
+    try {
+      if (file.size > MAX_LIBRARY_IMPORT_BYTES) {
+        toast.error("Music.localPlaylists.failed", {
+          description: "library_import_too_large",
+        });
+        return;
+      }
+      const content = await file.text();
+      const summary = await importLibraryJson(content);
+      toast.success("Music.localPlaylists.imported", {
+        description: t("Music.localPlaylists.importSummary")
+          .replace("{playlists}", String(summary.playlists))
+          .replace("{tracks}", String(summary.tracks))
+          .replace("{links}", String(summary.sourceLinks)),
+      });
+      refresh();
+    } catch (reason) {
+      toast.error("Music.localPlaylists.failed", {
+        description: asAppError(reason).code,
+      });
+    } finally {
+      event.target.value = "";
+      setTransferBusy(false);
+    }
+  }
 
   return (
     <MusicPage
@@ -327,15 +387,51 @@ export default function MusicPlaylists() {
           {view === "cloud" ? (
             <LibrarySourceSelector source={source} onChange={setSource} />
           ) : (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setCreateOpen(true)}
-            >
-              <Plus />
-              {t("Music.localPlaylists.create")}
-            </Button>
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={transferBusy}
+                onClick={() => setCreateOpen(true)}
+              >
+                <Plus />
+                {t("Music.localPlaylists.create")}
+              </Button>
+              <Tooltip content={t("Music.localPlaylists.export")}>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label={t("Music.localPlaylists.export")}
+                  disabled={transferBusy}
+                  onClick={() => void exportLibrary()}
+                >
+                  <Download />
+                </Button>
+              </Tooltip>
+              <Tooltip content={t("Music.localPlaylists.import")}>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label={t("Music.localPlaylists.import")}
+                  disabled={transferBusy}
+                  onClick={() => importInputRef.current?.click()}
+                >
+                  <Upload />
+                </Button>
+              </Tooltip>
+              <input
+                ref={importInputRef}
+                type="file"
+                accept=".json,application/json"
+                className="hidden"
+                tabIndex={-1}
+                aria-hidden="true"
+                onChange={(event) => void importLibrary(event)}
+              />
+            </>
           )}
           <Button
             variant="ghost"

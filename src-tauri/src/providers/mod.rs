@@ -19,6 +19,7 @@ pub use catalog::{
     next_request_id, AggregateSearchResult, CatalogService, CoverImage, ProviderSearchOutcome,
 };
 pub use media::{MediaResolutionRequest, MediaResolutionService, ResolvedMedia};
+pub use media_fetch::MediaRateLimiter;
 pub use provider::{
     AlbumDetail, ArtistDetail, MusicProvider, Page, PageRequest, PlaylistDetail,
     ProviderCapabilities, ProviderCapability, ProviderFuture, SearchKind, SearchRequest,

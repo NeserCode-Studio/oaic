@@ -1,4 +1,4 @@
-mod platform;
+pub(crate) mod platform;
 
 use std::{
     collections::HashMap,
@@ -22,12 +22,14 @@ use crate::{
     providers::{
         async_util::{run_cancellable, Race},
         media_fetch::{MediaFetchService, MediaProgressCallback},
-        CancellationToken, MediaResolutionService,
+        CancellationToken, MediaRateLimiter, MediaResolutionService,
     },
     storage::{available_space, ensure_space, Database, DownloadStore},
 };
 
 const DEFAULT_CONCURRENCY: usize = 2;
+const MIN_SPEED_LIMIT_BYTES_PER_SECOND: u64 = 1024 * 1024;
+const MAX_SPEED_LIMIT_BYTES_PER_SECOND: u64 = 100 * 1024 * 1024;
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 const RESOLUTION_TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -49,6 +51,7 @@ trait DownloadExecutor: Send + Sync {
         offset: u64,
         cancellation: CancellationToken,
         progress: MediaProgressCallback,
+        rate_limiter: MediaRateLimiter,
     ) -> ExecutorFuture<'_>;
 }
 
@@ -65,6 +68,7 @@ impl DownloadExecutor for MediaDownloadExecutor {
         offset: u64,
         cancellation: CancellationToken,
         progress: MediaProgressCallback,
+        rate_limiter: MediaRateLimiter,
     ) -> ExecutorFuture<'_> {
         Box::pin(async move {
             let resolution = run_cancellable(
@@ -81,7 +85,14 @@ impl DownloadExecutor for MediaDownloadExecutor {
             };
             let size_bytes = self
                 .fetcher
-                .fetch_into(&media, &partial_path, offset, cancellation, progress)
+                .fetch_into_with_rate(
+                    &media,
+                    &partial_path,
+                    offset,
+                    cancellation,
+                    progress,
+                    Some(rate_limiter),
+                )
                 .await?;
             Ok(DownloadOutput {
                 size_bytes,
@@ -102,6 +113,7 @@ pub struct DownloadManager {
     root: RwLock<PathBuf>,
     executor: Arc<dyn DownloadExecutor>,
     concurrency_limit: usize,
+    rate_limiter: MediaRateLimiter,
     attempts: Mutex<HashMap<u64, Attempt>>,
     scheduler: Mutex<()>,
     next_generation: AtomicU64,
@@ -132,6 +144,7 @@ impl DownloadManager {
     ) -> Result<Arc<Self>, AppError> {
         let store = DownloadStore::new(database);
         let root = store.saved_directory()?.unwrap_or(root);
+        let speed_limit = validate_speed_limit(store.saved_speed_limit()?.unwrap_or(0))?;
         if !root.is_absolute() {
             return Err(AppError::invalid_input(
                 "the download directory must be an absolute path",
@@ -157,6 +170,7 @@ impl DownloadManager {
             root: RwLock::new(root),
             executor,
             concurrency_limit: concurrency_limit.max(1),
+            rate_limiter: MediaRateLimiter::new(speed_limit),
             attempts: Mutex::new(HashMap::new()),
             scheduler: Mutex::new(()),
             next_generation: AtomicU64::new(1),
@@ -186,6 +200,7 @@ impl DownloadManager {
         Ok(DownloadSettings {
             directory: directory.to_string_lossy().into_owned(),
             available_bytes,
+            speed_limit_bytes_per_second: self.rate_limiter.bytes_per_second(),
         })
     }
 
@@ -210,6 +225,13 @@ impl DownloadManager {
         }
         self.store.save_directory(&directory)?;
         *self.root.write().unwrap_or_else(|error| error.into_inner()) = directory;
+        self.settings()
+    }
+
+    pub fn set_speed_limit(&self, bytes_per_second: u64) -> Result<DownloadSettings, AppError> {
+        let bytes_per_second = validate_speed_limit(bytes_per_second)?;
+        self.store.save_speed_limit(bytes_per_second)?;
+        self.rate_limiter.set_bytes_per_second(bytes_per_second);
         self.settings()
     }
 
@@ -406,8 +428,16 @@ impl DownloadManager {
                 callback_manager.report_progress(id, generation, written, total);
             }
         });
+        let rate_limiter = self.rate_limiter.clone();
         self.executor
-            .execute(job, partial_path, offset, cancellation, progress)
+            .execute(
+                job,
+                partial_path,
+                offset,
+                cancellation,
+                progress,
+                rate_limiter,
+            )
             .await
     }
 
@@ -653,6 +683,19 @@ fn invalid_transition() -> AppError {
     AppError::invalid_input("the download job does not allow this state transition")
 }
 
+fn validate_speed_limit(bytes_per_second: u64) -> Result<u64, AppError> {
+    if bytes_per_second == 0
+        || (MIN_SPEED_LIMIT_BYTES_PER_SECOND..=MAX_SPEED_LIMIT_BYTES_PER_SECOND)
+            .contains(&bytes_per_second)
+    {
+        Ok(bytes_per_second)
+    } else {
+        Err(AppError::invalid_input(
+            "download speed limit must be 0 or between 1 MB/s and 100 MB/s",
+        ))
+    }
+}
+
 fn download_timeout() -> AppError {
     AppError::new(
         AppErrorKind::Timeout,
@@ -752,6 +795,7 @@ mod tests {
             offset: u64,
             cancellation: CancellationToken,
             progress: MediaProgressCallback,
+            _rate_limiter: MediaRateLimiter,
         ) -> ExecutorFuture<'_> {
             let active = Arc::clone(&self.active);
             let max_active = Arc::clone(&self.max_active);
@@ -875,6 +919,7 @@ mod tests {
         wait_until(|| {
             state(&manager, job.id) == DownloadState::Paused && manager.attempt(job.id).is_none()
         });
+        wait_until(|| manager.store.get(job.id).expect("paused").downloaded_bytes == 4);
         assert_eq!(
             manager.store.get(job.id).expect("paused").downloaded_bytes,
             4
@@ -1016,6 +1061,98 @@ mod tests {
         assert_eq!(
             restored.settings().expect("restored settings").directory,
             next.directory
+        );
+    }
+
+    #[test]
+    fn download_directory_failures_preserve_saved_settings() {
+        let root = TestDir::new("directory-failure");
+        let executor = StubExecutor::new();
+        let database = Arc::new(Database::in_memory().expect("database"));
+        let manager =
+            DownloadManager::with_executor(Arc::clone(&database), root.0.clone(), 1, executor)
+                .expect("download manager");
+
+        let relative_error = manager
+            .set_directory(PathBuf::from("relative-downloads"))
+            .expect_err("relative directory rejected");
+        assert_eq!(relative_error.kind, AppErrorKind::InvalidInput);
+
+        let blocked = root.0.join("blocked");
+        fs::write(&blocked, b"not a directory").expect("blocked directory");
+        let write_error = manager
+            .set_directory(blocked)
+            .expect_err("directory write rejected");
+        assert_eq!(write_error.kind, AppErrorKind::Storage);
+
+        assert_eq!(
+            manager.settings().expect("settings").directory,
+            root.0.to_string_lossy()
+        );
+    }
+
+    #[test]
+    fn partial_files_stay_in_the_job_directory_and_fail_closed() {
+        let root = TestDir::new("partial-safety");
+        let store = DownloadStore::new(Arc::new(Database::in_memory().expect("database")));
+        let job = store
+            .create(track("partial-safety"), QualityLevel::High, &root.0)
+            .expect("job");
+        let partial = partial_path(&root.0, job.id);
+        assert_eq!(partial.parent(), Some(root.0.join(".part").as_path()));
+
+        prepare_partial(&partial, 4).expect("reset missing partial file");
+        assert!(fs::metadata(&partial).expect("partial metadata").is_file());
+        assert_eq!(fs::metadata(&partial).expect("partial length").len(), 0);
+
+        let blocked_parent = root.0.join("blocked").join("child.part");
+        fs::write(root.0.join("blocked"), b"not a directory").expect("blocked parent");
+        let error = prepare_partial(&blocked_parent, 0).expect_err("partial write failure");
+        assert_eq!(error.kind, AppErrorKind::Storage);
+        assert!(!blocked_parent.exists());
+    }
+
+    #[test]
+    fn speed_limit_persists_and_validates_the_supported_range() {
+        let root = TestDir::new("speed-limit");
+        let executor = StubExecutor::new();
+        let database = Arc::new(Database::in_memory().expect("database"));
+        let manager =
+            DownloadManager::with_executor(Arc::clone(&database), root.0.clone(), 1, executor)
+                .expect("manager");
+
+        assert_eq!(
+            manager
+                .settings()
+                .expect("initial settings")
+                .speed_limit_bytes_per_second,
+            0
+        );
+        let settings = manager
+            .set_speed_limit(2 * 1024 * 1024)
+            .expect("set speed limit");
+        assert_eq!(settings.speed_limit_bytes_per_second, 2 * 1024 * 1024);
+        assert_eq!(
+            manager
+                .settings()
+                .expect("updated settings")
+                .speed_limit_bytes_per_second,
+            2 * 1024 * 1024
+        );
+        let error = manager
+            .set_speed_limit(1024)
+            .expect_err("speed limit below range");
+        assert_eq!(error.kind, AppErrorKind::InvalidInput);
+
+        let restored =
+            DownloadManager::with_executor(database, root.0.clone(), 1, StubExecutor::new())
+                .expect("restored manager");
+        assert_eq!(
+            restored
+                .settings()
+                .expect("restored settings")
+                .speed_limit_bytes_per_second,
+            2 * 1024 * 1024
         );
     }
 

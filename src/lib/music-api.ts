@@ -10,6 +10,7 @@ import type {
   CoverImage,
   DownloadJob,
   DownloadSettings,
+  LibraryImportSummary,
   Lyrics,
   LibrarySnapshot,
   LocalPlaylist,
@@ -67,6 +68,12 @@ export function getDownloadSettings() {
 
 export function chooseDownloadDirectory() {
   return invoke<DownloadSettings>("choose_download_directory");
+}
+
+export function setDownloadSpeedLimit(bytesPerSecond: number) {
+  return invoke<DownloadSettings>("set_download_speed_limit", {
+    bytesPerSecond,
+  });
 }
 
 export function openDownloadDirectory() {
@@ -184,6 +191,14 @@ export function getPlayHistory(source: MusicSource, page: PageRequest) {
 
 export function listLocalPlaylists() {
   return invoke<LocalPlaylist[]>("list_local_playlists");
+}
+
+export function exportLibraryJson() {
+  return invoke<string | null>("export_library_json");
+}
+
+export function importLibraryJson(content: string) {
+  return invoke<LibraryImportSummary>("import_library_json", { content });
 }
 
 export function createLocalPlaylist(name: string) {

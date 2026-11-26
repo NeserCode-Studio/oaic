@@ -228,7 +228,10 @@ export default function MusicLocalPlaylistDetail() {
                 {data.tracks.items.map((track, index) => {
                   const absoluteIndex = (page - 1) * PAGE_SIZE + index;
                   return (
-                    <TrackContextMenu track={track}>
+                    <TrackContextMenu
+                      key={`${track.id.source}:${track.id.nativeId}`}
+                      track={track}
+                    >
                       <div
                         key={`${track.id.source}:${track.id.nativeId}`}
                         role="listitem"

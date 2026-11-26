@@ -4,7 +4,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
-        Arc,
+        Arc, Mutex,
     },
     time::{Duration, Instant},
 };
@@ -18,13 +18,93 @@ use crate::{
 };
 
 use super::{
-    async_util::{run_cancellable, Race},
+    async_util::{run_cancellable, sleep_until, Race},
     CancellationToken, ResolvedMedia,
 };
 
 const DEFAULT_FETCH_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_MEDIA_BYTES: u64 = DEFAULT_CACHE_CAPACITY_BYTES;
 static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone)]
+pub struct MediaRateLimiter {
+    state: Arc<Mutex<RateLimiterState>>,
+}
+
+#[derive(Debug)]
+struct RateLimiterState {
+    bytes_per_second: u64,
+    available_bytes: u128,
+    last_refill: Instant,
+}
+
+impl MediaRateLimiter {
+    pub fn new(bytes_per_second: u64) -> Self {
+        Self {
+            state: Arc::new(Mutex::new(RateLimiterState {
+                bytes_per_second,
+                available_bytes: 0,
+                last_refill: Instant::now(),
+            })),
+        }
+    }
+
+    pub fn bytes_per_second(&self) -> u64 {
+        self.state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .bytes_per_second
+    }
+
+    pub fn set_bytes_per_second(&self, bytes_per_second: u64) {
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        state.bytes_per_second = bytes_per_second;
+        state.available_bytes = 0;
+        state.last_refill = Instant::now();
+    }
+
+    pub async fn wait_for(&self, bytes: u64, cancellation: &CancellationToken) -> bool {
+        if bytes == 0 {
+            return true;
+        }
+        loop {
+            let now = Instant::now();
+            let deadline = {
+                let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+                let rate = state.bytes_per_second;
+                if rate == 0 {
+                    return true;
+                }
+                refill(&mut state, now, rate);
+                if state.available_bytes >= u128::from(bytes) {
+                    state.available_bytes -= u128::from(bytes);
+                    None
+                } else {
+                    let missing = u128::from(bytes) - state.available_bytes;
+                    Some(now + wait_duration(missing, rate))
+                }
+            };
+            let Some(deadline) = deadline else {
+                return true;
+            };
+            if !sleep_until(deadline, cancellation).await {
+                return false;
+            }
+        }
+    }
+}
+
+fn refill(state: &mut RateLimiterState, now: Instant, rate: u64) {
+    let elapsed = now.saturating_duration_since(state.last_refill);
+    let refill = (u128::from(rate) * elapsed.as_nanos()) / 1_000_000_000;
+    state.available_bytes = (state.available_bytes + refill).min(u128::from(rate));
+    state.last_refill = now;
+}
+
+fn wait_duration(missing: u128, rate: u64) -> Duration {
+    let nanos = missing.saturating_mul(1_000_000_000) / u128::from(rate);
+    Duration::from_nanos(u64::try_from(nanos).unwrap_or(u64::MAX))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MediaRange {
@@ -334,6 +414,26 @@ impl MediaFetchService {
         cancellation: CancellationToken,
         progress_callback: MediaProgressCallback,
     ) -> Result<u64, AppError> {
+        self.fetch_into_with_rate(
+            media,
+            destination,
+            offset,
+            cancellation,
+            progress_callback,
+            None,
+        )
+        .await
+    }
+
+    pub async fn fetch_into_with_rate(
+        &self,
+        media: &ResolvedMedia,
+        destination: &Path,
+        offset: u64,
+        cancellation: CancellationToken,
+        progress_callback: MediaProgressCallback,
+        rate_limiter: Option<MediaRateLimiter>,
+    ) -> Result<u64, AppError> {
         let started = Instant::now();
         let source = media.track_id.source;
         let range = if offset > 0 {
@@ -383,6 +483,7 @@ impl MediaFetchService {
         let worker_progress = Arc::clone(&transfer_progress);
         let max_bytes = self.policy.max_bytes;
         let media_size = media.size_bytes;
+        let rate_cancellation = cancellation.clone();
         let result = run_cancellable(
             async move {
                 let response = request
@@ -421,6 +522,11 @@ impl MediaFetchService {
                     }
                     if expected.is_some_and(|expected| received > expected) {
                         return Err(content_range_error(source));
+                    }
+                    if let Some(rate_limiter) = rate_limiter.as_ref() {
+                        if !rate_limiter.wait_for(chunk_len, &rate_cancellation).await {
+                            return Err(cancelled_error(source));
+                        }
                     }
                     file.write_all(&chunk)?;
                     worker_progress.store(written, Ordering::Release);
@@ -786,6 +892,29 @@ mod tests {
         MediaFetchService::new(&directory.0, None).expect("media fetch service")
     }
 
+    #[test]
+    fn rate_limiter_delays_waits_and_supports_dynamic_changes() {
+        let limiter = MediaRateLimiter::new(100_000);
+        let cancellation = CancellationToken::default();
+        let started = Instant::now();
+
+        assert!(tauri::async_runtime::block_on(
+            limiter.wait_for(1_000, &cancellation)
+        ));
+        assert!(started.elapsed() >= Duration::from_millis(10));
+
+        limiter.set_bytes_per_second(0);
+        assert!(tauri::async_runtime::block_on(
+            limiter.wait_for(u64::MAX, &cancellation)
+        ));
+
+        cancellation.cancel();
+        limiter.set_bytes_per_second(1_000);
+        assert!(!tauri::async_runtime::block_on(
+            limiter.wait_for(1, &cancellation)
+        ));
+    }
+
     fn header<'a>(request: &'a RecordedRequest, name: &str) -> Option<&'a str> {
         request
             .headers
@@ -890,6 +1019,35 @@ mod tests {
             Some(&(16, Some(16)))
         );
         assert_eq!(header(&server.requests()[0], "Range"), Some("bytes=4-"));
+    }
+
+    #[test]
+    fn rate_limited_fetch_waits_for_the_configured_transfer_budget() {
+        let server = MockServer::start(MockResponse::bytes(200, b"12345678", Vec::new()));
+        let directory = TestDirectory::new("rate-limited-download");
+        let service = service(&directory);
+        let mut media = media(&server.url());
+        media.size_bytes = Some(8);
+        let destination = directory.0.join("rate-limited.part");
+        let rate_limiter = MediaRateLimiter::new(80);
+        let started = Instant::now();
+
+        let size = tauri::async_runtime::block_on(service.fetch_into_with_rate(
+            &media,
+            &destination,
+            0,
+            CancellationToken::default(),
+            Arc::new(|_, _| {}),
+            Some(rate_limiter),
+        ))
+        .expect("rate limited download");
+
+        assert_eq!(size, 8);
+        assert_eq!(
+            fs::read(&destination).expect("read rate limited download"),
+            b"12345678"
+        );
+        assert!(started.elapsed() >= Duration::from_millis(100));
     }
 
     #[test]

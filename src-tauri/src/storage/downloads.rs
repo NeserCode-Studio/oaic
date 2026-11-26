@@ -17,6 +17,7 @@ const JOB_COLUMNS: &str = "id, track_json, requested_quality, state, downloaded_
     total_bytes, quality_json, file_name, error_json, created_at_ms, updated_at_ms, directory_path";
 
 const DIRECTORY_SETTING_KEY: &str = "downloads.directory";
+const SPEED_LIMIT_SETTING_KEY: &str = "downloads.speed_limit_bytes_per_second";
 
 #[derive(Clone)]
 pub struct DownloadStore {
@@ -88,6 +89,39 @@ impl DownloadStore {
                  ON CONFLICT(key) DO UPDATE SET value = excluded.value,
                     updated_at_ms = excluded.updated_at_ms",
                 (DIRECTORY_SETTING_KEY, value, now_ms()?),
+            )
+            .map_err(sqlite_error)?;
+        Ok(())
+    }
+
+    pub fn saved_speed_limit(&self) -> Result<Option<u64>, AppError> {
+        let connection = self.database.lock().map_err(storage_error)?;
+        let value = connection
+            .query_row(
+                "SELECT value FROM settings WHERE key = ?1",
+                [SPEED_LIMIT_SETTING_KEY],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(sqlite_error)?;
+        value
+            .map(|value| {
+                serde_json::from_str::<u64>(&value)
+                    .map_err(|_| storage_protocol_error("download_speed_limit_setting_corrupt"))
+            })
+            .transpose()
+    }
+
+    pub fn save_speed_limit(&self, bytes_per_second: u64) -> Result<(), AppError> {
+        let value = serde_json::to_string(&bytes_per_second)
+            .map_err(|_| storage_protocol_error("download_speed_limit_serialize_failed"))?;
+        let connection = self.database.lock().map_err(storage_error)?;
+        connection
+            .execute(
+                "INSERT INTO settings (key, value, updated_at_ms) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value,
+                    updated_at_ms = excluded.updated_at_ms",
+                (SPEED_LIMIT_SETTING_KEY, value, now_ms()?),
             )
             .map_err(sqlite_error)?;
         Ok(())
@@ -562,6 +596,14 @@ mod tests {
         assert_eq!(
             store.get(job.id).expect("job").directory,
             "chosen-downloads"
+        );
+        assert_eq!(store.saved_speed_limit().expect("empty speed limit"), None);
+        store
+            .save_speed_limit(1024 * 1024)
+            .expect("save speed limit");
+        assert_eq!(
+            store.saved_speed_limit().expect("saved speed limit"),
+            Some(1024 * 1024)
         );
     }
 

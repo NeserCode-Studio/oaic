@@ -123,6 +123,24 @@ export interface LocalPlaylist {
   updatedAtMs: number;
 }
 
+export interface ExportedLocalPlaylist {
+  name: string;
+  tracks: Track[];
+}
+
+export interface LibraryExport {
+  version: number;
+  generatedAtMs: number;
+  playlists: ExportedLocalPlaylist[];
+  sourceLinks: SourceTrackLink[];
+}
+
+export interface LibraryImportSummary {
+  playlists: number;
+  tracks: number;
+  sourceLinks: number;
+}
+
 export interface UserProfile {
   id: SourceId;
   nickname: string;
@@ -170,6 +188,7 @@ export interface DownloadJob {
 export interface DownloadSettings {
   directory: string;
   availableBytes: number;
+  speedLimitBytesPerSecond: number;
 }
 
 export interface DownloadEvent {
