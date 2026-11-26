@@ -18,8 +18,8 @@ use playback::PlaybackEngine;
 use providers::netease::NeteaseQrController;
 use providers::{media_fetch::MediaFetchService, CatalogService, MediaResolutionService};
 use security::session::AccountSessionStore;
-use storage::{Database, FileCache, DEFAULT_CACHE_CAPACITY_BYTES};
-use system::smtc::SmtcController;
+use storage::{Database, FileCache, GlobalShortcutStore, DEFAULT_CACHE_CAPACITY_BYTES};
+use system::{hotkeys::GlobalShortcutService, smtc::SmtcController};
 
 pub mod access;
 pub mod commands;
@@ -178,6 +178,13 @@ pub fn run() {
             )?);
             let _ = smtc.update(&playback.snapshot(), &playback.queue_snapshot(), true);
             app.manage(Arc::clone(&smtc));
+
+            let shortcuts = Arc::new(GlobalShortcutService::new(
+                GlobalShortcutStore::new(Arc::clone(&database)),
+                Arc::clone(&playback),
+                Arc::clone(&runtime_logger),
+            )?);
+            app.manage(Arc::clone(&shortcuts));
 
             let event_app = app.handle().clone();
             let event_engine = Arc::downgrade(&playback);
@@ -364,7 +371,9 @@ pub fn run() {
             commands::playback::reorder_queue_item,
             commands::playback::clear_playback_queue,
             commands::playback::set_playback_mode,
-            commands::playback::set_playback_volume
+            commands::playback::set_playback_volume,
+            commands::system::get_global_shortcut_settings,
+            commands::system::set_global_shortcut_settings
         ])
         .run(context)
         .expect("error while running tauri application");

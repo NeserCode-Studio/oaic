@@ -9,6 +9,7 @@ pub mod download;
 pub mod library;
 pub mod matching;
 pub mod playback;
+pub mod system;
 
 pub type CommandResult<T> = Result<T, AppError>;
 

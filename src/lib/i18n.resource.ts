@@ -485,6 +485,25 @@ export const I18nTexts = {
     "Settings.items.auto-complete.label": "Open auto-complete",
     "Settings.items.auto-complete.success":
       "Auto-complete changed successfully",
+    "Settings.groups.shortcuts.title": "Global shortcuts",
+    "Settings.groups.shortcuts.description":
+      "Register play, pause, next, and previous shortcuts for the whole system",
+    "Settings.items.global-shortcuts.title": "Enable global shortcuts",
+    "Settings.items.global-shortcuts.description":
+      "Use custom combinations while the app is running",
+    "Settings.items.global-shortcuts.action-description":
+      "Click to record a combination; Escape cancels",
+    "Settings.items.global-shortcuts.play-pause": "Play or pause",
+    "Settings.items.global-shortcuts.next": "Next track",
+    "Settings.items.global-shortcuts.previous": "Previous track",
+    "Settings.items.global-shortcuts.unset": "Not set",
+    "Settings.items.global-shortcuts.recording": "Press keys",
+    "Settings.items.global-shortcuts.clear": "Clear shortcut",
+    "Settings.items.global-shortcuts.unsupported":
+      "That key is not supported yet",
+    "Settings.items.global-shortcuts.success": "Shortcut saved",
+    "Settings.items.global-shortcuts.error":
+      "Shortcut could not be saved or registered",
     "Tray.menu.about": "About",
     "Tray.menu.settings": "Settings",
     "Tray.menu.quit": "Quit",
@@ -969,6 +988,22 @@ export const I18nTexts = {
     "Settings.items.lang.label": "语言",
     "Settings.items.auto-complete.label": "开启自动补全",
     "Settings.items.auto-complete.success": "自动补全更改已应用",
+    "Settings.groups.shortcuts.title": "全局快捷键",
+    "Settings.groups.shortcuts.description":
+      "注册全系统的播放、暂停、上一首与下一首快捷键",
+    "Settings.items.global-shortcuts.title": "启用全局快捷键",
+    "Settings.items.global-shortcuts.description": "应用运行时使用自定义组合键",
+    "Settings.items.global-shortcuts.action-description":
+      "点击后录制组合键；Esc 取消",
+    "Settings.items.global-shortcuts.play-pause": "播放或暂停",
+    "Settings.items.global-shortcuts.next": "下一首",
+    "Settings.items.global-shortcuts.previous": "上一首",
+    "Settings.items.global-shortcuts.unset": "未设置",
+    "Settings.items.global-shortcuts.recording": "按下组合键",
+    "Settings.items.global-shortcuts.clear": "清除快捷键",
+    "Settings.items.global-shortcuts.unsupported": "暂不支持该按键",
+    "Settings.items.global-shortcuts.success": "快捷键已保存",
+    "Settings.items.global-shortcuts.error": "快捷键保存或注册失败",
     "Tray.menu.about": "关于",
     "Tray.menu.settings": "设置",
     "Tray.menu.quit": "退出",

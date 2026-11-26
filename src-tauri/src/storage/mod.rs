@@ -7,6 +7,7 @@ pub mod links;
 pub mod local_library;
 mod migrations;
 pub mod queue;
+mod shortcuts;
 mod transfer;
 
 pub use db::{Database, StorageError};
@@ -17,4 +18,5 @@ pub use library::LibraryStore;
 pub use links::SourceTrackLinkStore;
 pub use local_library::LocalPlaylistStore;
 pub use queue::PlaybackQueueStore;
+pub use shortcuts::GlobalShortcutStore;
 pub use transfer::LibraryTransferStore;

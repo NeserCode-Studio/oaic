@@ -11,6 +11,7 @@ import {
 import NeteaseLoginSetting from "@/components/accounts/NeteaseLoginSetting";
 import LogSettings from "@/components/diagnostics/LogSettings";
 import DownloadDirectorySetting from "@/components/music/DownloadDirectorySetting";
+import GlobalShortcutSetting from "@/components/system/GlobalShortcutSetting";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -84,6 +85,12 @@ const SETTING_INDEX: SettingIndexItem[] = [
     group: "general",
     labelKey: "Settings.items.download-speed.title",
     keywords: ["download", "speed", "limit", "下载", "限速", "速度"],
+  },
+  {
+    id: "global-shortcuts",
+    group: "general",
+    labelKey: "Settings.items.global-shortcuts.title",
+    keywords: ["global", "shortcut", "hotkey", "全局", "快捷键", "热键"],
   },
   {
     id: "log-level",
@@ -481,6 +488,14 @@ export default function Settings({
                 recordChange(
                   "download-speed",
                   "Settings.items.download-speed.title"
+                )
+              }
+            />
+            <GlobalShortcutSetting
+              onChanged={() =>
+                recordChange(
+                  "global-shortcuts",
+                  "Settings.items.global-shortcuts.title"
                 )
               }
             />
