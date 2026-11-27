@@ -1,4 +1,7 @@
-use std::sync::Arc;
+use std::{
+    sync::{Arc, Mutex},
+    time::Instant,
+};
 
 use tauri::{
     image::Image,
@@ -8,8 +11,11 @@ use tauri::{
 
 use access::TrackAccessService;
 use diagnostics::logging::{LogLevel, LogRecord, RuntimeLogger};
-use domain::events::{
-    DOWNLOAD_PROGRESS_EVENT, PLAYBACK_PROGRESS_EVENT, PLAYBACK_STATE_EVENT, QUEUE_CHANGED_EVENT,
+use domain::{
+    events::{
+        DOWNLOAD_PROGRESS_EVENT, PLAYBACK_PROGRESS_EVENT, PLAYBACK_STATE_EVENT, QUEUE_CHANGED_EVENT,
+    },
+    AppError, AppErrorKind,
 };
 use downloads::DownloadManager;
 use library::LibraryService;
@@ -20,6 +26,7 @@ use providers::{media_fetch::MediaFetchService, CatalogService, MediaResolutionS
 use security::session::AccountSessionStore;
 use storage::{Database, FileCache, GlobalShortcutStore, DEFAULT_CACHE_CAPACITY_BYTES};
 use system::{hotkeys::GlobalShortcutService, smtc::SmtcController};
+use tauri_plugin_opener::OpenerExt;
 
 pub mod access;
 pub mod commands;
@@ -36,6 +43,18 @@ pub mod security;
 pub mod storage;
 pub mod system;
 
+const EXTERNAL_LINK_HOSTS: &[&str] = &[
+    "ahooks.js.org",
+    "react.dev",
+    "reactrouter.com",
+    "tailwindcss.com",
+    "tauri.app",
+    "typescriptlang.org",
+    "ui.shadcn.com",
+    "vite.dev",
+    "zod.dev",
+];
+
 #[tauri::command]
 fn greet(window: tauri::WebviewWindow, name: &str) -> Result<String, String> {
     require_app_window(&window)?;
@@ -47,8 +66,52 @@ fn open_devtools(window: tauri::WebviewWindow) -> Result<(), String> {
     if window.label() != "main" {
         return Err("devtools are restricted to the main window".to_string());
     }
-    window.open_devtools();
-    Ok(())
+    #[cfg(debug_assertions)]
+    {
+        window.open_devtools();
+        Ok(())
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        Err("devtools are unavailable in release builds".to_string())
+    }
+}
+
+#[tauri::command]
+fn open_external_url(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+    url: String,
+) -> commands::CommandResult<()> {
+    commands::require_main_window(&window)?;
+    let url = validate_external_url(&url)?;
+    app.opener()
+        .open_url(url.as_str(), None::<&str>)
+        .map_err(|_| {
+            AppError::new(
+                AppErrorKind::Unavailable,
+                "external_url_open_failed",
+                "the external link could not be opened",
+            )
+        })
+}
+
+fn validate_external_url(value: &str) -> commands::CommandResult<reqwest::Url> {
+    let invalid = || AppError::invalid_input("external URL is not in the documentation allowlist");
+    if value.len() > 2048 {
+        return Err(invalid());
+    }
+    let url = reqwest::Url::parse(value).map_err(|_| invalid())?;
+    let host = url.host_str().ok_or_else(&invalid)?;
+    if url.scheme() != "https"
+        || !EXTERNAL_LINK_HOSTS.contains(&host)
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port_or_known_default() != Some(443)
+    {
+        return Err(invalid());
+    }
+    Ok(url)
 }
 
 fn require_app_window(window: &tauri::WebviewWindow) -> Result<(), String> {
@@ -95,6 +158,7 @@ pub fn run() {
     tauri::Builder::default()
         .manage(Arc::<NeteaseQrController>::default())
         .setup(move |app| {
+            let mut startup = system::performance::StartupProfiler::new();
             let log_directory = if cfg!(debug_assertions) {
                 commands::project_root().join(".agent/logs")
             } else {
@@ -102,6 +166,7 @@ pub fn run() {
             };
             let runtime_logger = RuntimeLogger::new(log_directory)?;
             let _ = runtime_logger.info("app", "application started");
+            system::performance::log_startup_stage(&runtime_logger, &mut startup, "runtime_logger");
             let runtime_logger = Arc::new(runtime_logger);
             #[cfg(windows)]
             if let Err(error) = app_id_result {
@@ -120,6 +185,7 @@ pub fn run() {
                 cache_directory.clone(),
                 DEFAULT_CACHE_CAPACITY_BYTES,
             )?);
+            system::performance::log_startup_stage(&runtime_logger, &mut startup, "file_cache");
             let session_root = if cfg!(debug_assertions) {
                 commands::project_root().join(".agent/session-vault")
             } else {
@@ -144,15 +210,27 @@ pub fn run() {
                     None
                 })
             });
+            system::performance::log_startup_stage(&runtime_logger, &mut startup, "sessions");
             let media_service = Arc::new(MediaResolutionService::new(
                 Some(Arc::clone(&runtime_logger)),
                 qq_session,
                 session_store.clone(),
             )?);
+            system::performance::log_startup_stage(
+                &runtime_logger,
+                &mut startup,
+                "media_resolution",
+            );
             let media_fetcher = Arc::new(MediaFetchService::new(
                 cache_directory,
                 Some(Arc::clone(&runtime_logger)),
             )?);
+            system::performance::log_startup_stage(&runtime_logger, &mut startup, "media_fetcher");
+            let catalog = Arc::new(CatalogService::new(
+                Arc::clone(&runtime_logger),
+                Arc::clone(&cache),
+            )?);
+            system::performance::log_startup_stage(&runtime_logger, &mut startup, "catalog");
             let database_path = if cfg!(debug_assertions) {
                 commands::project_root().join(".agent/data/oaic.db")
             } else {
@@ -162,22 +240,41 @@ pub fn run() {
                 let _ = runtime_logger.info("playback", "playback database could not be opened");
                 error.to_string()
             })?);
+            system::performance::log_startup_stage(&runtime_logger, &mut startup, "database");
             let playback = Arc::new(PlaybackEngine::new(
                 Arc::clone(&media_service),
                 Arc::clone(&media_fetcher),
                 Arc::clone(&database),
             )?);
+            system::performance::log_startup_stage(
+                &runtime_logger,
+                &mut startup,
+                "playback_engine",
+            );
             let main_window = app
                 .get_webview_window("main")
                 .ok_or("the main window is unavailable")?;
-            let hwnd = main_window.hwnd()?;
-            let smtc = Arc::new(SmtcController::new(
-                hwnd,
-                Arc::downgrade(&playback),
-                Arc::clone(&runtime_logger),
-            )?);
-            let _ = smtc.update(&playback.snapshot(), &playback.queue_snapshot(), true);
-            app.manage(Arc::clone(&smtc));
+            let smtc = system::initialize_optional(
+                &runtime_logger,
+                "system.smtc",
+                "system media controls are unavailable",
+                || {
+                    let hwnd = main_window.hwnd().map_err(|error| error.to_string())?;
+                    SmtcController::new(
+                        hwnd,
+                        Arc::downgrade(&playback),
+                        Arc::clone(&runtime_logger),
+                        Arc::clone(&catalog),
+                        app.handle().clone(),
+                    )
+                    .map_err(|error| error.to_string())
+                },
+            )
+            .map(Arc::new);
+            if let Some(smtc) = &smtc {
+                let _ = smtc.update(&playback.snapshot(), &playback.queue_snapshot(), true);
+            }
+            system::performance::log_startup_stage(&runtime_logger, &mut startup, "smtc");
 
             let shortcuts = Arc::new(GlobalShortcutService::new(
                 GlobalShortcutStore::new(Arc::clone(&database)),
@@ -185,33 +282,46 @@ pub fn run() {
                 Arc::clone(&runtime_logger),
             )?);
             app.manage(Arc::clone(&shortcuts));
+            system::performance::log_startup_stage(&runtime_logger, &mut startup, "shortcuts");
 
             let event_app = app.handle().clone();
             let event_engine = Arc::downgrade(&playback);
-            let event_smtc = Arc::clone(&smtc);
+            let event_smtc = smtc.clone();
+            let event_logger = Arc::clone(&runtime_logger);
+            let playback_timings = Arc::new(Mutex::new(
+                system::performance::PlaybackLatencyTracker::default(),
+            ));
             playback.set_event_sink(Arc::new(move |event| {
+                let sample = playback_timings
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .observe(event.payload.state, Instant::now());
+                if let Some(sample) = sample {
+                    system::performance::log_playback_latency(&event_logger, sample);
+                }
                 let _ = event_app.emit(PLAYBACK_STATE_EVENT, event);
-                if let Some(engine) = event_engine.upgrade() {
+                if let (Some(smtc), Some(engine)) = (&event_smtc, event_engine.upgrade()) {
                     let playback = engine.snapshot();
                     let queue = engine.queue_snapshot();
-                    let _ = event_smtc.update(&playback, &queue, true);
+                    let _ = smtc.update(&playback, &queue, true);
                 }
             }));
             let event_app = app.handle().clone();
             let progress_engine = Arc::downgrade(&playback);
-            let progress_smtc = Arc::clone(&smtc);
+            let progress_smtc = smtc.clone();
             playback.set_progress_sink(Arc::new(move |event| {
                 let _ = event_app.emit(PLAYBACK_PROGRESS_EVENT, event);
-                if let Some(engine) = progress_engine.upgrade() {
+                if let (Some(smtc), Some(engine)) = (&progress_smtc, progress_engine.upgrade()) {
                     let playback = engine.snapshot();
                     let queue = engine.queue_snapshot();
-                    let _ = progress_smtc.update(&playback, &queue, false);
+                    let _ = smtc.update(&playback, &queue, false);
                 }
             }));
             let event_app = app.handle().clone();
             playback.set_queue_event_sink(Arc::new(move |event| {
                 let _ = event_app.emit(QUEUE_CHANGED_EVENT, event);
             }));
+            system::performance::log_startup_stage(&runtime_logger, &mut startup, "event_sinks");
             let download_root = if cfg!(debug_assertions) {
                 commands::project_root().join(".agent/downloads")
             } else {
@@ -227,10 +337,7 @@ pub fn run() {
             downloads.set_event_sink(Arc::new(move |event| {
                 let _ = event_app.emit(DOWNLOAD_PROGRESS_EVENT, event);
             }));
-            let catalog = Arc::new(CatalogService::new(
-                Arc::clone(&runtime_logger),
-                Arc::clone(&cache),
-            )?);
+            system::performance::log_startup_stage(&runtime_logger, &mut startup, "downloads");
             app.manage(Arc::clone(&catalog));
             app.manage(Arc::new(TrackAccessService::new(
                 Arc::clone(&catalog),
@@ -251,58 +358,67 @@ pub fn run() {
             )?));
             app.manage(cache);
             app.manage(Arc::<commands::catalog::SearchRequests>::default());
-            app.manage(runtime_logger);
+            app.manage(Arc::clone(&runtime_logger));
+            system::performance::log_startup_stage(&runtime_logger, &mut startup, "services");
 
             let icon = Image::from_bytes(include_bytes!("../icons/32x32.png"))
                 .expect("Failed to load tray icon");
 
-            TrayIconBuilder::new()
-                .icon(icon)
-                .tooltip("App Template")
-                .on_tray_icon_event(|tray, event| {
-                    let (rx, ry, rw, is_right) = match event {
-                        TrayIconEvent::Click {
-                            button,
-                            button_state: MouseButtonState::Up,
-                            rect,
-                            ..
-                        } => {
-                            let (rx, ry) = match &rect.position {
-                                Position::Physical(p) => (p.x as f64, p.y as f64),
-                                Position::Logical(p) => (p.x, p.y),
+            let _tray = system::initialize_optional(
+                &runtime_logger,
+                "system.tray",
+                "the tray icon is unavailable",
+                || {
+                    TrayIconBuilder::new()
+                        .icon(icon)
+                        .tooltip("App Template")
+                        .on_tray_icon_event(|tray, event| {
+                            let (rx, ry, rw, is_right) = match event {
+                                TrayIconEvent::Click {
+                                    button,
+                                    button_state: MouseButtonState::Up,
+                                    rect,
+                                    ..
+                                } => {
+                                    let (rx, ry) = match &rect.position {
+                                        Position::Physical(p) => (p.x as f64, p.y as f64),
+                                        Position::Logical(p) => (p.x, p.y),
+                                    };
+                                    let rw = match &rect.size {
+                                        Size::Physical(s) => s.width as f64,
+                                        Size::Logical(s) => s.width,
+                                    };
+                                    (rx, ry, rw, matches!(button, MouseButton::Right))
+                                }
+                                _ => return,
                             };
-                            let rw = match &rect.size {
-                                Size::Physical(s) => s.width as f64,
-                                Size::Logical(s) => s.width,
-                            };
-                            (rx, ry, rw, matches!(button, MouseButton::Right))
-                        }
-                        _ => return,
-                    };
 
-                    if is_right {
-                        if let Some(window) = tray.app_handle().get_webview_window("main") {
-                            let _ = window.emit(
-                                "tray-popup",
-                                serde_json::json!({
-                                    "x": (rx + rw / 2.0) as i32,
-                                    "y": ry as i32,
-                                }),
-                            );
-                        }
-                    } else {
-                        toggle_main_window(tray.app_handle());
-                    }
-                })
-                .build(app)?;
+                            if is_right {
+                                if let Some(window) = tray.app_handle().get_webview_window("main") {
+                                    let _ = window.emit(
+                                        "tray-popup",
+                                        serde_json::json!({
+                                            "x": (rx + rw / 2.0) as i32,
+                                            "y": ry as i32,
+                                        }),
+                                    );
+                                }
+                            } else {
+                                toggle_main_window(tray.app_handle());
+                            }
+                        })
+                        .build(app)
+                },
+            );
+            system::performance::log_startup_stage(&runtime_logger, &mut startup, "tray");
+            system::performance::log_startup_complete(&runtime_logger, &startup);
             Ok(())
         })
-        .plugin(tauri_plugin_http::init())
-        .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             greet,
             open_devtools,
+            open_external_url,
             commands::access::get_track_access,
             commands::auth::start_netease_qr_login,
             commands::auth::cancel_netease_qr_login,
@@ -337,6 +453,11 @@ pub fn run() {
             commands::catalog::get_playlist,
             commands::catalog::get_lyrics,
             commands::catalog::get_cover,
+            commands::catalog::get_provider_descriptors,
+            commands::catalog::get_track_comments,
+            commands::catalog::get_track_mv,
+            commands::catalog::get_radio,
+            commands::catalog::get_recommendations,
             commands::library::get_user_profile,
             commands::library::get_user_playlists,
             commands::library::get_favorite_tracks,
@@ -372,9 +493,33 @@ pub fn run() {
             commands::playback::clear_playback_queue,
             commands::playback::set_playback_mode,
             commands::playback::set_playback_volume,
+            commands::playback::get_audio_effect_settings,
+            commands::playback::set_audio_effect_settings,
             commands::system::get_global_shortcut_settings,
             commands::system::set_global_shortcut_settings
         ])
         .run(context)
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod external_link_tests {
+    use super::validate_external_url;
+
+    #[test]
+    fn external_links_are_https_and_exactly_allowlisted() {
+        assert!(validate_external_url("https://tauri.app/").is_ok());
+        assert!(validate_external_url("https://vite.dev/guide/").is_ok());
+
+        for invalid in [
+            "http://tauri.app/",
+            "https://example.com/",
+            "https://tauri.app.example.com/",
+            "https://user@tauri.app/",
+            "https://tauri.app:8443/",
+            "file:///C:/Windows/System32/calc.exe",
+        ] {
+            assert!(validate_external_url(invalid).is_err(), "{invalid}");
+        }
+    }
 }

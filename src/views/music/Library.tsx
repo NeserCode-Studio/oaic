@@ -48,6 +48,10 @@ function LibraryTrackRow({
     <TrackContextMenu track={track}>
       <button
         type="button"
+        title={track.title}
+        aria-label={`${track.title} - ${
+          artists || t(`Music.source.${track.id.source}`)
+        }`}
         className="hover:bg-accent/50 focus-visible:ring-ring flex h-16 w-full min-w-0 items-center gap-3 border-b px-3 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
         onClick={() => navigate(detailPath("track", track.id))}
       >
@@ -68,7 +72,10 @@ function LibraryTrackRow({
               </Badge>
             ) : null}
           </div>
-          <p className="text-muted-foreground mt-1 truncate text-xs">
+          <p
+            className="text-muted-foreground mt-1 truncate text-xs"
+            title={artists}
+          >
             {artists || t(`Music.source.${track.id.source}`)}
           </p>
         </div>

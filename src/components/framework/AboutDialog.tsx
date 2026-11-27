@@ -9,7 +9,7 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/composables";
 import { useNavigatorContext } from "@/contexts/navigator";
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { openExternalUrl } from "@/lib/external-links";
 import { ExternalLink, Info } from "lucide-react";
 
 export interface AboutDialogProps {
@@ -62,7 +62,7 @@ export default function AboutDialog({ open, onOpenChange }: AboutDialogProps) {
   ];
 
   const openWebsite = async () => {
-    await openUrl("https://tauri.app/").catch(() => {});
+    await openExternalUrl("https://tauri.app/").catch(() => {});
   };
 
   return (

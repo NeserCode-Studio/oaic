@@ -14,12 +14,22 @@ import {
 } from "@/lib/playback-store";
 import { MusicEmptyState, MusicPage } from "./MusicPage";
 
+function NowPlayingProgress({ trackDurationMs }: { trackDurationMs: number }) {
+  const progress = usePlaybackProgress();
+
+  return (
+    <p className="text-muted-foreground text-xs tabular-nums">
+      {formatDuration(progress.positionMs)} /{" "}
+      {formatDuration(progress.durationMs || trackDurationMs)}
+    </p>
+  );
+}
+
 export default function NowPlaying() {
   const { t } = useI18n();
   const navigate = useNavigate();
   const location = useLocation();
   const snapshot = usePlayback();
-  const progress = usePlaybackProgress();
   const current =
     snapshot.queue.currentIndex === null
       ? null
@@ -82,10 +92,7 @@ export default function NowPlaying() {
             {playing ? <Pause /> : <Play />}
             {playing ? t("Music.player.pause") : t("Music.player.play")}
           </Button>
-          <p className="text-muted-foreground text-xs tabular-nums">
-            {formatDuration(progress.positionMs)} /{" "}
-            {formatDuration(progress.durationMs || track.durationMs)}
-          </p>
+          <NowPlayingProgress trackDurationMs={track.durationMs} />
         </section>
       ) : (
         <MusicEmptyState icon={Music2} title={t("Music.player.noTrack")} />

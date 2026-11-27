@@ -16,6 +16,7 @@ import { NavigatorContext } from "@/contexts/navigator";
 import { useI18n } from "@/composables";
 import { useSettingsDialog } from "@/contexts/settings";
 import * as editorActions from "@/lib/editor.actions";
+import { WindowUtils } from "@/lib/window.utils";
 
 export default function Titlebar() {
   /* I18n */
@@ -64,7 +65,9 @@ export default function Titlebar() {
               {t("Titlebar.menu.turnto.theme")}
               <ThemeModeIcon />
             </MenubarItem>
-            <MenubarItem>{t("Titlebar.menu.turnto.exit")}</MenubarItem>
+            <MenubarItem onSelect={() => void WindowUtils.windowsQuit()}>
+              {t("Titlebar.menu.turnto.exit")}
+            </MenubarItem>
           </MenubarContent>
         </MenubarMenu>
 

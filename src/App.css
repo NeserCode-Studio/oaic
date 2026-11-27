@@ -43,15 +43,16 @@
   --secondary: oklch(0.97 0 0);
   --secondary-foreground: oklch(0.205 0 0);
   --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
+  --muted-foreground: oklch(0.52 0 0);
   --accent: oklch(0.97 0 0);
   --accent-foreground: oklch(0.205 0 0);
   --destructive: oklch(0.577 0.245 27.325);
+  --destructive-foreground: oklch(0.985 0 0);
   --success: oklch(0.52 0.13 155);
   --warning: oklch(0.68 0.15 75);
   --border: oklch(0.922 0 0);
   --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
+  --ring: oklch(0.56 0 0);
 
   --chart-1: oklch(0.646 0.222 41.116);
   --chart-2: oklch(0.6 0.118 184.704);
@@ -90,6 +91,7 @@
   --accent: oklch(0.269 0 0);
   --accent-foreground: oklch(0.985 0 0);
   --destructive: oklch(0.704 0.191 22.216);
+  --destructive-foreground: oklch(0 0 0);
   --success: oklch(0.72 0.15 155);
   --warning: oklch(0.78 0.14 80);
   --border: oklch(1 0 0 / 10%);
@@ -179,6 +181,7 @@ html.dark[data-palette="aurora"] {
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
   --color-success: var(--success);
   --color-warning: var(--warning);
   --color-border: var(--border);
@@ -302,17 +305,51 @@ html.dark[data-palette="aurora"] {
   }
 
   /* ===== 标题栏操作按钮 =====
-     作用在自有 <span> 上，非 shadcn 组件，故可收纳于此。
+     作用在自有 <button> 上，非 shadcn 组件，故可收纳于此。
      注意：标题栏里的 <Separator> 是 shadcn 组件，其样式在调用处平铺。
   */
   .titlebar-op {
-    @apply hover:bg-accent last:hover:bg-destructive inline-flex h-full w-fit cursor-pointer items-center justify-center px-2.5 py-0.5 transition-colors delay-0 duration-100 ease-in-out last:hover:text-white;
+    @apply hover:bg-accent focus-visible:ring-ring last:hover:bg-destructive last:hover:text-destructive-foreground inline-flex h-full w-fit cursor-pointer items-center justify-center border-0 bg-transparent px-2.5 py-0.5 transition-colors delay-0 duration-100 ease-in-out focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset;
   }
   .titlebar-op-icon {
     @apply h-4 w-4 transition-transform duration-100 ease-in-out;
   }
   .titlebar-op.is-pinned .titlebar-op-icon {
     @apply text-success rotate-45;
+  }
+
+  .slider-loading-ring {
+    position: absolute;
+    inset: -5px;
+    border-radius: 9999px;
+    background: conic-gradient(
+      from 0deg,
+      transparent 0deg 205deg,
+      color-mix(in oklab, var(--primary) 55%, transparent) 270deg,
+      var(--primary) 330deg,
+      transparent 360deg
+    );
+    -webkit-mask: radial-gradient(
+      farthest-side,
+      transparent calc(100% - 2px),
+      #000 calc(100% - 1px)
+    );
+    mask: radial-gradient(
+      farthest-side,
+      transparent calc(100% - 2px),
+      #000 calc(100% - 1px)
+    );
+    animation: slider-loading-ring-spin 0.85s linear infinite;
+    pointer-events: none;
+  }
+}
+
+@keyframes slider-loading-ring-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
   }
 }
 
@@ -343,5 +380,12 @@ body {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+
+  .slider-loading-ring {
+    background: color-mix(in oklab, var(--primary) 45%, transparent);
+    -webkit-mask: none;
+    mask: none;
+    animation: none !important;
   }
 }

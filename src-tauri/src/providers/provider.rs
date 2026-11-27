@@ -3,7 +3,7 @@ use std::{collections::BTreeSet, future::Future, pin::Pin};
 use serde::{Deserialize, Serialize};
 
 use crate::domain::{
-    model::{Album, Artist, Lyrics, PlayHistoryEntry, Playlist, Track, UserProfile},
+    model::{Album, Artist, ArtistSummary, Lyrics, PlayHistoryEntry, Playlist, Track, UserProfile},
     AppError, AppErrorKind, MusicSource, SourceId, SourceTrackId,
 };
 
@@ -43,6 +43,7 @@ pub enum ProviderCapability {
     Comments,
     Mv,
     Radio,
+    Recommendations,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -224,6 +225,61 @@ pub struct UserPlaylists {
     pub favorite_playlist_id: Option<SourceId>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackComment {
+    pub id: String,
+    pub author_name: String,
+    pub avatar_url: Option<String>,
+    pub content: String,
+    pub liked_count: u64,
+    pub published_at_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackComments {
+    pub track_id: SourceTrackId,
+    pub comments: Page<TrackComment>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MvDetail {
+    pub id: SourceId,
+    pub track_id: SourceTrackId,
+    pub title: String,
+    pub artists: Vec<ArtistSummary>,
+    pub duration_ms: u64,
+    pub cover_url: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RadioStation {
+    pub id: SourceId,
+    pub name: String,
+    pub description: Option<String>,
+    pub cover_url: Option<String>,
+    pub program_count: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RadioDetail {
+    pub station: RadioStation,
+    pub tracks: Page<Track>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecommendationFeed {
+    pub source: MusicSource,
+    pub title: String,
+    pub reason: Option<String>,
+    pub tracks: Page<Track>,
+}
+
 pub type ProviderFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, AppError>> + Send + 'a>>;
 
 /// Object-safe read-only provider boundary. Temporary media URLs stay behind a
@@ -254,6 +310,26 @@ pub trait MusicProvider: Send + Sync {
 
     fn lyrics(&self, _id: SourceTrackId) -> ProviderFuture<'_, Lyrics> {
         unsupported(self.source(), ProviderCapability::Lyrics)
+    }
+
+    fn comments(
+        &self,
+        _id: SourceTrackId,
+        _page: PageRequest,
+    ) -> ProviderFuture<'_, TrackComments> {
+        unsupported(self.source(), ProviderCapability::Comments)
+    }
+
+    fn mv(&self, _track_id: SourceTrackId) -> ProviderFuture<'_, MvDetail> {
+        unsupported(self.source(), ProviderCapability::Mv)
+    }
+
+    fn radio(&self, _id: SourceId, _page: PageRequest) -> ProviderFuture<'_, RadioDetail> {
+        unsupported(self.source(), ProviderCapability::Radio)
+    }
+
+    fn recommendations(&self, _page: PageRequest) -> ProviderFuture<'_, RecommendationFeed> {
+        unsupported(self.source(), ProviderCapability::Recommendations)
     }
 
     fn user_profile(&self) -> ProviderFuture<'_, UserProfile> {

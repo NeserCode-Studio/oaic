@@ -14,6 +14,8 @@ import {
   useMusicSearch,
   type SearchSource,
 } from "@/composables/useMusicSearch";
+import { RecommendationsView } from "@/components/music/RecommendationsView";
+import { useProviderCapabilities } from "@/components/music/use-provider-capabilities";
 import SearchControls from "@/components/music/SearchControls";
 import {
   SearchRowsSkeleton,
@@ -67,6 +69,10 @@ export default function MusicHome() {
     source,
     page,
   });
+  const { descriptors, supportsAny } = useProviderCapabilities();
+  const recommendationSource = descriptors?.find((descriptor) =>
+    descriptor.capabilities.operations.includes("recommendations")
+  )?.source;
   const rows = useMemo(
     () =>
       result?.outcomes.flatMap((outcome) =>
@@ -234,10 +240,15 @@ export default function MusicHome() {
           ) : null}
         </section>
       ) : (
-        <section className="flex flex-col gap-3">
-          <h2 className="text-sm font-medium">{t("Music.home.recent")}</h2>
-          <MusicEmptyState icon={Clock3} title={t("Music.home.empty")} />
-        </section>
+        <>
+          {supportsAny("recommendations") && recommendationSource ? (
+            <RecommendationsView source={recommendationSource} />
+          ) : null}
+          <section className="flex flex-col gap-3">
+            <h2 className="text-sm font-medium">{t("Music.home.recent")}</h2>
+            <MusicEmptyState icon={Clock3} title={t("Music.home.empty")} />
+          </section>
+        </>
       )}
     </MusicPage>
   );

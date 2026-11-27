@@ -16,9 +16,10 @@ import {
   useRef,
 } from "react";
 import { getCurrentWindow, PhysicalPosition } from "@tauri-apps/api/window";
-import { listen } from "@tauri-apps/api/event";
+import { emitTo, listen } from "@tauri-apps/api/event";
 import { WindowUtils } from "@/lib/window.utils";
 
+import { THEME_EVENT, type ThemeEvent } from "@/shared/framework";
 import { ThemeContext } from "@/contexts/theme";
 import { NavigatorContext } from "@/contexts/navigator";
 import { I18nContext } from "@/contexts/i18n";
@@ -41,6 +42,7 @@ const MusicLocalPlaylistDetail = lazy(
 const MusicQueue = lazy(() => import("@/views/music/Queue"));
 const MusicDownloads = lazy(() => import("@/views/music/Downloads"));
 const MusicDetail = lazy(() => import("@/views/music/Detail"));
+const MusicRadioDetail = lazy(() => import("@/views/music/RadioDetail"));
 const Software = lazy(() => import("@/views/Software"));
 const Framework = lazy(() => import("@/views/Framework"));
 const TrayMenu = lazy(() => import("@/views/TrayMenu"));
@@ -117,6 +119,7 @@ function App() {
         await trayWindow.setPosition(new PhysicalPosition(x, y));
         await trayWindow.show();
         await trayWindow.setFocus();
+        await emitTo("tray", THEME_EVENT, { mode, palette });
         log.info("tray menu popped", { x, y });
       }
     );
@@ -137,7 +140,7 @@ function App() {
       void unlistenPopup.then((fn) => fn());
       void unlistenNavigate.then((fn) => fn());
     };
-  }, [navigate, currentLabel, openSettings, openAbout]);
+  }, [navigate, currentLabel, openSettings, openAbout, mode, palette]);
 
   /* 固定 Context value 引用，避免任意状态变化导致所有消费者全量重渲染 */
   const i18nValue = useMemo(
@@ -148,6 +151,21 @@ function App() {
     () => ({ theme, mode, palette, setThemeMode, setPalette }),
     [theme, mode, palette, setThemeMode, setPalette]
   );
+  useEffect(() => {
+    if (currentLabel === "tray") {
+      const unlistenTheme = listen<ThemeEvent>(THEME_EVENT, ({ payload }) => {
+        setThemeMode(payload.mode);
+        setPalette(payload.palette);
+      });
+      return () => {
+        void unlistenTheme.then((fn) => fn());
+      };
+    }
+
+    void emitTo("tray", THEME_EVENT, { mode, palette });
+    return undefined;
+  }, [currentLabel, mode, palette, setThemeMode, setPalette]);
+
   const navigatorValue = useMemo(() => ({ navigator: navigate }), [navigate]);
   const settingsValue = useMemo(
     () => ({ openSettings, openAbout }),
@@ -200,6 +218,10 @@ function App() {
                       <Route
                         path="/playlist/:source/:nativeId"
                         element={<MusicDetail kind="playlist" />}
+                      />
+                      <Route
+                        path="/radio/:source/:nativeId"
+                        element={<MusicRadioDetail />}
                       />
                       <Route path="/library" element={<MusicLibrary />} />
                       <Route path="/playlists" element={<MusicPlaylists />} />

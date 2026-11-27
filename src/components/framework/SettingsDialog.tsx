@@ -31,11 +31,11 @@ export default function SettingsDialog({
           <span className="bg-primary/10 text-primary flex size-9 shrink-0 items-center justify-center rounded-lg">
             <Settings2 className="size-5" />
           </span>
-          <div className="stack-1">
+          <div className="stack-1 min-w-0">
             <DialogTitle className="text-base leading-tight font-semibold">
               {t("Titlebar.menu.turnto.settings")}
             </DialogTitle>
-            <DialogDescription className="text-xs">
+            <DialogDescription className="truncate text-xs">
               {t("Settings.search.description")}
             </DialogDescription>
           </div>

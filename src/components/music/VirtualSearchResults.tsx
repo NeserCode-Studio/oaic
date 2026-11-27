@@ -74,7 +74,9 @@ function SearchResultRow({ row }: { row: SearchRow }) {
     <button
       type="button"
       className="hover:bg-accent/50 focus-visible:ring-ring flex h-[72px] w-full min-w-0 items-center gap-3 border-b px-3 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
-      aria-label={`${title} - ${source}`}
+      aria-label={
+        subtitle ? `${title} - ${subtitle} - ${source}` : `${title} - ${source}`
+      }
       onClick={() => navigate(detailPath(row.kind, row.item.id))}
     >
       <CoverImage
@@ -87,7 +89,9 @@ function SearchResultRow({ row }: { row: SearchRow }) {
       />
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-2">
-          <p className="min-w-0 truncate text-sm font-medium">{title}</p>
+          <p className="min-w-0 truncate text-sm font-medium" title={title}>
+            {title}
+          </p>
           {availability ? (
             <Badge variant="outline" className="shrink-0 px-1.5 text-[10px]">
               {t(`Music.availability.${availability}`)}
@@ -99,7 +103,10 @@ function SearchResultRow({ row }: { row: SearchRow }) {
             </Badge>
           ) : null}
         </div>
-        <p className="text-muted-foreground mt-1 truncate text-xs">
+        <p
+          className="text-muted-foreground mt-1 truncate text-xs"
+          title={subtitle || source}
+        >
           {subtitle || source}
         </p>
       </div>

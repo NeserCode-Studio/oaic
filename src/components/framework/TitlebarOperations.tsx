@@ -92,27 +92,32 @@ export default function TitlebarOperations() {
           className="bg-border mx-0.5 h-1/2 rounded transition-colors duration-100 ease-in-out"
         />
         <Tooltip content={t("Titlebar.operations.always-on-top.tooltip")}>
-          <span
+          <button
+            type="button"
             className={alwaysOnTop ? "titlebar-op is-pinned" : "titlebar-op"}
-            onMouseUp={() => {
+            aria-label={t("Titlebar.operations.always-on-top.tooltip")}
+            aria-pressed={alwaysOnTop}
+            onClick={() => {
               const next = !alwaysOnTop;
               setAlwaysOnTop(next);
               void currentWindow.setAlwaysOnTop(next);
             }}
           >
             <Pin className="titlebar-op-icon" />
-          </span>
+          </button>
         </Tooltip>
         <ThemePaletteHoverCard />
         <Tooltip content={t("Titlebar.operations.minimize.tooltip")}>
-          <span
+          <button
+            type="button"
             className="titlebar-op"
-            onMouseUp={() => {
-              handleOperation("minimize");
+            aria-label={t("Titlebar.operations.minimize.tooltip")}
+            onClick={() => {
+              void handleOperation("minimize");
             }}
           >
             <Minus className="titlebar-op-icon" />
-          </span>
+          </button>
         </Tooltip>
         <Tooltip
           content={t(
@@ -121,24 +126,32 @@ export default function TitlebarOperations() {
               : "Titlebar.operations.maximize.tooltip"
           )}
         >
-          <span
+          <button
+            type="button"
             className="titlebar-op"
-            onMouseUp={() => {
+            aria-label={t(
+              maximized
+                ? "Titlebar.operations.restore.tooltip"
+                : "Titlebar.operations.maximize.tooltip"
+            )}
+            onClick={() => {
               void toggleMaximize().then(setMaximized);
             }}
           >
             <MaximizeIcon maximized={maximized} />
-          </span>
+          </button>
         </Tooltip>
         <Tooltip content={t("Titlebar.operations.close.tooltip")}>
-          <span
+          <button
+            type="button"
             className="titlebar-op"
-            onMouseUp={() => {
-              handleOperation("close");
+            aria-label={t("Titlebar.operations.close.tooltip")}
+            onClick={() => {
+              void handleOperation("close");
             }}
           >
             <X className="titlebar-op-icon" />
-          </span>
+          </button>
         </Tooltip>
       </div>
     </>

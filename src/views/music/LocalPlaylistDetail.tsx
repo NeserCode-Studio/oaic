@@ -245,6 +245,10 @@ export default function MusicLocalPlaylistDetail() {
                         />
                         <button
                           type="button"
+                          title={track.title}
+                          aria-label={`${track.title} - ${track.artists
+                            .map((artist) => artist.name)
+                            .join(", ")}`}
                           className="focus-visible:ring-ring min-w-0 flex-1 rounded-sm text-left focus-visible:ring-2 focus-visible:outline-none"
                           onClick={() =>
                             navigate(detailPath("track", track.id))
@@ -265,7 +269,12 @@ export default function MusicLocalPlaylistDetail() {
                               </Badge>
                             ) : null}
                           </span>
-                          <span className="text-muted-foreground mt-1 block truncate text-xs">
+                          <span
+                            className="text-muted-foreground mt-1 block truncate text-xs"
+                            title={track.artists
+                              .map((artist) => artist.name)
+                              .join(", ")}
+                          >
                             {track.artists
                               .map((artist) => artist.name)
                               .join(", ")}
@@ -420,7 +429,7 @@ export default function MusicLocalPlaylistDetail() {
               {t("Music.localPlaylists.cancel")}
             </AlertDialogCancel>
             <AlertDialogAction
-              className="bg-destructive hover:bg-destructive/90 text-white"
+              className="bg-destructive hover:bg-destructive/90 text-destructive-foreground"
               disabled={busy}
               onClick={(event) => {
                 event.preventDefault();

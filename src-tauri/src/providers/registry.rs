@@ -164,4 +164,55 @@ mod tests {
         assert_eq!(error.provider, Some(MusicSource::Qq));
         assert!(!error.retryable);
     }
+
+    #[test]
+    fn optional_modules_default_to_structured_capability_errors() {
+        let mut provider = StubProvider::new(MusicSource::Netease);
+        provider.capabilities = ProviderCapabilities::from([ProviderCapability::Recommendations]);
+        let page = Default::default();
+        let id = crate::domain::SourceId {
+            source: MusicSource::Netease,
+            native_id: "1".to_string(),
+        };
+        let track_id = crate::domain::SourceTrackId {
+            source: MusicSource::Netease,
+            native_id: "1".to_string(),
+        };
+
+        for (name, error) in [
+            (
+                "comments",
+                tauri::async_runtime::block_on(provider.comments(track_id.clone(), page))
+                    .expect_err("comments are unsupported"),
+            ),
+            (
+                "mv",
+                tauri::async_runtime::block_on(provider.mv(track_id))
+                    .expect_err("mv is unsupported"),
+            ),
+            (
+                "radio",
+                tauri::async_runtime::block_on(provider.radio(id, page))
+                    .expect_err("radio is unsupported"),
+            ),
+            (
+                "recommendations",
+                tauri::async_runtime::block_on(provider.recommendations(page))
+                    .expect_err("recommendations are unsupported"),
+            ),
+        ] {
+            assert_eq!(error.code, "provider_capability_unsupported", "{name}");
+            assert_eq!(error.provider, Some(MusicSource::Netease));
+            assert!(!error.retryable);
+        }
+
+        let mut registry = ProviderRegistry::default();
+        registry.register(provider).expect("register provider");
+        let descriptor = serde_json::to_value(&registry.descriptors()[0])
+            .expect("serialize provider descriptor");
+        assert_eq!(
+            descriptor["capabilities"]["operations"],
+            serde_json::json!(["recommendations"])
+        );
+    }
 }

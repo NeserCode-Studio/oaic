@@ -13,14 +13,16 @@ use sha2::{Digest as _, Sha256};
 
 use crate::{
     diagnostics::logging::{LogLevel, LogRecord, RuntimeLogger},
-    domain::{model::Lyrics, AppError, AppErrorKind, MusicSource, SourceTrackId},
+    domain::{AppError, AppErrorKind, MusicSource, SourceTrackId},
     storage::{CacheNamespace, FileCache},
 };
 
 use super::{
     async_util::{join2, run_cancellable, sleep_until, CancellationToken, Race},
-    MusicProvider, ProviderRegistry, SearchKind, SearchRequest, SearchResults,
+    MusicProvider, MvDetail, PageRequest, ProviderRegistry, RadioDetail, RecommendationFeed,
+    SearchKind, SearchRequest, SearchResults, TrackComments,
 };
+use crate::domain::model::Lyrics;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(12);
 const RETRY_DELAY: Duration = Duration::from_millis(150);
@@ -255,6 +257,10 @@ impl CatalogService {
         self.registry.get(source)
     }
 
+    pub fn provider_descriptors(&self) -> Vec<super::ProviderDescriptor> {
+        self.registry.descriptors()
+    }
+
     pub async fn lyrics(&self, id: SourceTrackId) -> Result<Lyrics, AppError> {
         let key = id.cache_key("lyrics-v1");
         if let Some(bytes) = self.cache_read(CacheNamespace::Lyrics, &key).await {
@@ -269,84 +275,127 @@ impl CatalogService {
         Ok(lyrics)
     }
 
+    pub async fn track_comments(
+        &self,
+        id: SourceTrackId,
+        page: PageRequest,
+    ) -> Result<TrackComments, AppError> {
+        self.provider(id.source)?.comments(id, page).await
+    }
+
+    pub async fn track_mv(&self, track_id: SourceTrackId) -> Result<MvDetail, AppError> {
+        self.provider(track_id.source)?.mv(track_id).await
+    }
+
+    pub async fn radio(
+        &self,
+        id: crate::domain::SourceId,
+        page: PageRequest,
+    ) -> Result<RadioDetail, AppError> {
+        self.provider(id.source)?.radio(id, page).await
+    }
+
+    pub async fn recommendations(
+        &self,
+        source: MusicSource,
+        page: PageRequest,
+    ) -> Result<RecommendationFeed, AppError> {
+        self.provider(source)?.recommendations(page).await
+    }
+
     pub async fn cover(&self, source: MusicSource, url: String) -> Result<CoverImage, AppError> {
         let started = Instant::now();
         let mut status_code = None;
         let result = async {
-            let url = cover_request_url(source, &url)?;
-            let key = format!("{:x}", Sha256::digest(format!("{source}:{url}").as_bytes()));
-            if let Some(bytes) = self.cache_read(CacheNamespace::Cover, &key).await {
-                if let Some(image) = encode_cover(&bytes) {
-                    return Ok(image);
-                }
-            }
-
-            let response = self
-                .cover_client
-                .get(url)
-                .timeout(REQUEST_TIMEOUT)
-                .send()
-                .await
-                .map_err(|error| {
-                    let kind = if error.is_timeout() {
-                        AppErrorKind::Timeout
-                    } else {
-                        AppErrorKind::Unavailable
-                    };
-                    AppError::new(kind, "cover_transport_error", "cover request failed")
-                        .with_provider(source)
-                })?;
-            status_code = Some(response.status().as_u16());
-            if !response.status().is_success() {
-                return Err(AppError::new(
-                    AppErrorKind::Unavailable,
-                    "cover_http_error",
-                    "cover provider returned an unsuccessful response",
-                )
-                .with_provider(source));
-            }
-            if response
-                .content_length()
-                .is_some_and(|length| length > MAX_COVER_BYTES as u64)
-            {
-                return Err(AppError::new(
-                    AppErrorKind::Protocol,
-                    "cover_response_too_large",
-                    "cover exceeds the response size limit",
-                )
-                .with_provider(source));
-            }
-            let bytes = response.bytes().await.map_err(|_| {
-                AppError::new(
-                    AppErrorKind::Unavailable,
-                    "cover_response_error",
-                    "failed to read cover response",
-                )
-                .with_provider(source)
-            })?;
-            if bytes.len() > MAX_COVER_BYTES {
-                return Err(AppError::new(
-                    AppErrorKind::Protocol,
-                    "cover_response_too_large",
-                    "cover exceeds the response size limit",
-                )
-                .with_provider(source));
-            }
-            let image = encode_cover(&bytes).ok_or_else(|| {
-                AppError::new(
-                    AppErrorKind::Protocol,
-                    "cover_unsupported_image",
-                    "cover is not a supported JPEG, PNG, or WebP image",
-                )
-                .with_provider(source)
-            })?;
-            self.cache_write(CacheNamespace::Cover, &key, bytes.to_vec())
-                .await;
-            Ok(image)
+            let bytes = self
+                .cover_bytes_inner(source, &url, &mut status_code)
+                .await?;
+            encode_cover(&bytes).ok_or_else(|| unsupported_cover_error(source))
         }
         .await;
         self.log_cover(source, started, status_code, result.as_ref().err());
         result
+    }
+
+    pub async fn cover_bytes(&self, source: MusicSource, url: String) -> Result<Vec<u8>, AppError> {
+        let started = Instant::now();
+        let mut status_code = None;
+        let result = self.cover_bytes_inner(source, &url, &mut status_code).await;
+        self.log_cover(source, started, status_code, result.as_ref().err());
+        result
+    }
+
+    async fn cover_bytes_inner(
+        &self,
+        source: MusicSource,
+        value: &str,
+        status_code: &mut Option<u16>,
+    ) -> Result<Vec<u8>, AppError> {
+        let url = cover_request_url(source, value)?;
+        let key = format!("{:x}", Sha256::digest(format!("{source}:{url}").as_bytes()));
+        if let Some(bytes) = self.cache_read(CacheNamespace::Cover, &key).await {
+            if cover_mime(&bytes).is_some() {
+                return Ok(bytes);
+            }
+        }
+
+        let response = self
+            .cover_client
+            .get(url)
+            .timeout(REQUEST_TIMEOUT)
+            .send()
+            .await
+            .map_err(|error| {
+                let kind = if error.is_timeout() {
+                    AppErrorKind::Timeout
+                } else {
+                    AppErrorKind::Unavailable
+                };
+                AppError::new(kind, "cover_transport_error", "cover request failed")
+                    .with_provider(source)
+            })?;
+        *status_code = Some(response.status().as_u16());
+        if !response.status().is_success() {
+            return Err(AppError::new(
+                AppErrorKind::Unavailable,
+                "cover_http_error",
+                "cover provider returned an unsuccessful response",
+            )
+            .with_provider(source));
+        }
+        if response
+            .content_length()
+            .is_some_and(|length| length > MAX_COVER_BYTES as u64)
+        {
+            return Err(AppError::new(
+                AppErrorKind::Protocol,
+                "cover_response_too_large",
+                "cover exceeds the response size limit",
+            )
+            .with_provider(source));
+        }
+        let bytes = response.bytes().await.map_err(|_| {
+            AppError::new(
+                AppErrorKind::Unavailable,
+                "cover_response_error",
+                "failed to read cover response",
+            )
+            .with_provider(source)
+        })?;
+        if bytes.len() > MAX_COVER_BYTES {
+            return Err(AppError::new(
+                AppErrorKind::Protocol,
+                "cover_response_too_large",
+                "cover exceeds the response size limit",
+            )
+            .with_provider(source));
+        }
+        if cover_mime(&bytes).is_none() {
+            return Err(unsupported_cover_error(source));
+        }
+        self.cache_write(CacheNamespace::Cover, &key, bytes.to_vec())
+            .await;
+        Ok(bytes.to_vec())
     }
 
     fn log_cover(
@@ -559,18 +608,31 @@ fn validate_cover_url(source: MusicSource, value: &str) -> Result<reqwest::Url, 
 }
 
 fn encode_cover(bytes: &[u8]) -> Option<CoverImage> {
-    let mime = if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
-        "image/jpeg"
-    } else if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]) {
-        "image/png"
-    } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
-        "image/webp"
-    } else {
-        return None;
-    };
+    let mime = cover_mime(bytes)?;
     Some(CoverImage {
         data_url: format!("data:{mime};base64,{}", BASE64.encode(bytes)),
     })
+}
+
+fn cover_mime(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        Some("image/jpeg")
+    } else if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]) {
+        Some("image/png")
+    } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
+
+fn unsupported_cover_error(source: MusicSource) -> AppError {
+    AppError::new(
+        AppErrorKind::Protocol,
+        "cover_unsupported_image",
+        "cover is not a supported JPEG, PNG, or WebP image",
+    )
+    .with_provider(source)
 }
 
 pub fn next_request_id() -> String {
@@ -695,6 +757,11 @@ mod tests {
             .expect("seed cached cover");
         let mut service = CatalogService::from_registry(ProviderRegistry::default(), None);
         service.cache = Some(cache);
+        let bytes = tauri::async_runtime::block_on(
+            service.cover_bytes(MusicSource::Netease, url.to_string()),
+        )
+        .expect("read cached cover bytes");
+        assert_eq!(bytes, [0xff, 0xd8, 0xff, 0x00]);
         let image =
             tauri::async_runtime::block_on(service.cover(MusicSource::Netease, url.to_string()))
                 .expect("read cached cover");

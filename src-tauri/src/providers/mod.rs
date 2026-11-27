@@ -21,9 +21,9 @@ pub use catalog::{
 pub use media::{MediaResolutionRequest, MediaResolutionService, ResolvedMedia};
 pub use media_fetch::MediaRateLimiter;
 pub use provider::{
-    AlbumDetail, ArtistDetail, MusicProvider, Page, PageRequest, PlaylistDetail,
-    ProviderCapabilities, ProviderCapability, ProviderFuture, SearchKind, SearchRequest,
-    SearchResults, UserPlaylists,
+    AlbumDetail, ArtistDetail, MusicProvider, MvDetail, Page, PageRequest, PlaylistDetail,
+    ProviderCapabilities, ProviderCapability, ProviderFuture, RadioDetail, RecommendationFeed,
+    SearchKind, SearchRequest, SearchResults, TrackComments, UserPlaylists,
 };
 pub use registry::{ProviderDescriptor, ProviderRegistry};
 

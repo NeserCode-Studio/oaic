@@ -8,6 +8,13 @@ export interface I18nTranslateOptions {
 export type ThemeType = "light" | "dark";
 export type ThemeMode = "system" | ThemeType;
 export type ThemePalette = "neutral" | "ember" | "jade" | "aurora";
+export const THEME_EVENT = "oaic:theme-changed";
+
+export interface ThemeEvent {
+  mode: ThemeMode;
+  palette: ThemePalette;
+}
+
 export interface UseThemeFnReturn {
   theme: ThemeType;
   mode: ThemeMode;

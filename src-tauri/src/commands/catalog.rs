@@ -11,11 +11,12 @@ use crate::{
     },
     providers::{
         next_request_id, AggregateSearchResult, AlbumDetail, ArtistDetail, CancellationToken,
-        CatalogService, CoverImage, PageRequest, PlaylistDetail, SearchRequest,
+        CatalogService, CoverImage, MvDetail, PageRequest, PlaylistDetail, RadioDetail,
+        RecommendationFeed, SearchRequest, TrackComments,
     },
 };
 
-use super::{require_main_window, CommandResult};
+use super::{require_app_window, require_main_window, CommandResult};
 
 const MAX_ACTIVE_SEARCHES: usize = 8;
 const MAX_REQUEST_ID_CHARS: usize = 96;
@@ -227,8 +228,63 @@ pub async fn get_cover(
     source: crate::domain::MusicSource,
     url: String,
 ) -> CommandResult<CoverImage> {
-    require_main_window(&window)?;
+    require_app_window(&window)?;
     service.cover(source, url).await
+}
+
+#[tauri::command]
+pub fn get_provider_descriptors(
+    window: tauri::WebviewWindow,
+    service: tauri::State<'_, Arc<CatalogService>>,
+) -> CommandResult<Vec<crate::providers::ProviderDescriptor>> {
+    require_main_window(&window)?;
+    Ok(service.provider_descriptors())
+}
+
+#[tauri::command]
+pub async fn get_track_comments(
+    window: tauri::WebviewWindow,
+    service: tauri::State<'_, Arc<CatalogService>>,
+    id: SourceTrackId,
+    page: PageRequest,
+) -> CommandResult<TrackComments> {
+    require_main_window(&window)?;
+    page.validate()?;
+    service.track_comments(id, page).await
+}
+
+#[tauri::command]
+pub async fn get_track_mv(
+    window: tauri::WebviewWindow,
+    service: tauri::State<'_, Arc<CatalogService>>,
+    track_id: SourceTrackId,
+) -> CommandResult<MvDetail> {
+    require_main_window(&window)?;
+    service.track_mv(track_id).await
+}
+
+#[tauri::command]
+pub async fn get_radio(
+    window: tauri::WebviewWindow,
+    service: tauri::State<'_, Arc<CatalogService>>,
+    id: SourceId,
+    page: PageRequest,
+) -> CommandResult<RadioDetail> {
+    require_main_window(&window)?;
+    page.validate()?;
+    service.radio(id, page).await
+}
+
+#[tauri::command]
+pub async fn get_recommendations(
+    window: tauri::WebviewWindow,
+    service: tauri::State<'_, Arc<CatalogService>>,
+    source: crate::domain::MusicSource,
+    page: PageRequest,
+) -> CommandResult<RecommendationFeed> {
+    require_main_window(&window)?;
+    page.validate()?;
+    service.recommendations(source, page).await
 }
 
 fn validate_request_id(request_id: &str) -> CommandResult<()> {

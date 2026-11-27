@@ -191,6 +191,18 @@ export interface DownloadSettings {
   speedLimitBytesPerSecond: number;
 }
 
+export interface AudioEffectSettings {
+  normalizationEnabled: boolean;
+  replayGainEnabled: boolean;
+  equalizerEnabled: boolean;
+  bassGainDb: number;
+  midGainDb: number;
+  trebleGainDb: number;
+  fadeEnabled: boolean;
+  fadeDurationMs: number;
+  gaplessEnabled: boolean;
+}
+
 export interface DownloadEvent {
   version: number;
   payload: DownloadJob;
@@ -224,6 +236,79 @@ export interface Lyrics {
   original: LyricLine[];
   translation: LyricLine[];
   romanization: LyricLine[];
+}
+
+export type ProviderCapability =
+  | "search_tracks"
+  | "search_artists"
+  | "search_albums"
+  | "search_playlists"
+  | "track_detail"
+  | "artist_detail"
+  | "album_detail"
+  | "playlist_detail"
+  | "lyrics"
+  | "media_resolution"
+  | "qr_login"
+  | "sms_login"
+  | "cookie_import"
+  | "user_library"
+  | "playlist_write"
+  | "comments"
+  | "mv"
+  | "radio"
+  | "recommendations";
+
+export interface ProviderCapabilities {
+  operations: ProviderCapability[];
+}
+
+export interface ProviderDescriptor {
+  source: MusicSource;
+  capabilities: ProviderCapabilities;
+}
+
+export interface TrackComment {
+  id: string;
+  authorName: string;
+  avatarUrl: string | null;
+  content: string;
+  likedCount: number;
+  publishedAtMs: number | null;
+}
+
+export interface TrackComments {
+  trackId: SourceTrackId;
+  comments: Page<TrackComment>;
+}
+
+export interface MvDetail {
+  id: SourceId;
+  trackId: SourceTrackId;
+  title: string;
+  artists: ArtistSummary[];
+  durationMs: number;
+  coverUrl: string | null;
+}
+
+export interface RadioStation {
+  id: SourceId;
+  name: string;
+  description: string | null;
+  coverUrl: string | null;
+  programCount: number | null;
+}
+
+export interface RadioDetail {
+  station: RadioStation;
+  tracks: Page<Track>;
+}
+
+export interface RecommendationFeed {
+  source: MusicSource;
+  title: string;
+  reason: string | null;
+  tracks: Page<Track>;
 }
 
 export type SearchKind = "track" | "artist" | "album" | "playlist";

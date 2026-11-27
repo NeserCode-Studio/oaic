@@ -39,7 +39,7 @@ export function createBuiltinCommands(ctx: {
 }): SuperCommandItem[] {
   const { navigate, setLang, setTheme, openSettings } = ctx;
 
-  return [
+  const commands: SuperCommandItem[] = [
     {
       id: "navigate.home",
       keywords: ["首页", "home", "主页", "navigate"],
@@ -104,12 +104,17 @@ export function createBuiltinCommands(ctx: {
         return { success: true, message: "Theme set to dark" };
       },
     },
-    {
+  ];
+
+  if (import.meta.env.DEV) {
+    commands.push({
       id: "devtools.open",
       keywords: ["devtools", "开发者工具", "open-devtools", "调试"],
       invoke: "open_devtools",
-    },
-  ];
+    });
+  }
+
+  return commands;
 }
 
 /** Hook 结果 */

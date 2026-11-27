@@ -20,6 +20,9 @@ import {
 
 import { CoverImage } from "@/components/music/CoverImage";
 import { LyricsView } from "@/components/music/LyricsView";
+import { TrackCommentsView } from "@/components/music/TrackCommentsView";
+import { TrackMvView } from "@/components/music/TrackMvView";
+import { useProviderCapabilities } from "@/components/music/use-provider-capabilities";
 import { SaveToLocalPlaylistDialog } from "@/components/music/LocalPlaylistDialogs";
 import { ProviderLogo } from "@/components/music/ProviderLogo";
 import { SourceTrackLinksDialog } from "@/components/music/SourceTrackLinksDialog";
@@ -262,6 +265,7 @@ function TrackDetailView({ track }: { track: Track }) {
   const { t } = useI18n();
   const [playlistOpen, setPlaylistOpen] = useState(false);
   const [matchesOpen, setMatchesOpen] = useState(false);
+  const { supports } = useProviderCapabilities();
   const access = useTrackAccess(track);
   const playback = usePlayback();
   const playbackError = playback.error ?? playback.playback.error;
@@ -366,6 +370,12 @@ function TrackDetailView({ track }: { track: Track }) {
         open={matchesOpen}
         onOpenChange={setMatchesOpen}
       />
+      {supports(track.id.source, "comments") ? (
+        <TrackCommentsView trackId={track.id} />
+      ) : null}
+      {supports(track.id.source, "mv") ? (
+        <TrackMvView trackId={track.id} />
+      ) : null}
       <LyricsView trackId={track.id} />
     </>
   );

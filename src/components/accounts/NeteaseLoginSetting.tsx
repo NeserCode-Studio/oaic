@@ -334,7 +334,7 @@ export default function NeteaseLoginSetting() {
                   {t("Settings.items.netease-login.logout.cancel")}
                 </AlertDialogCancel>
                 <AlertDialogAction
-                  className="bg-destructive hover:bg-destructive/90 text-white"
+                  className="bg-destructive hover:bg-destructive/90 text-destructive-foreground"
                   disabled={logoutBusy}
                   onClick={(event) => {
                     event.preventDefault();

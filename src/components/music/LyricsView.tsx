@@ -15,7 +15,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useI18n } from "@/composables";
 import { asAppError, getLyrics } from "@/lib/music-api";
-import { usePlayback, usePlaybackProgress } from "@/lib/playback-store";
+import { usePlaybackProgressValue } from "@/lib/playback-store";
 import { cn } from "@/lib/utils";
 import {
   type AppError,
@@ -101,20 +101,6 @@ function activeLineIndex(
   return index >= 0 && lines[index].positionMs !== null ? index : -1;
 }
 
-function usePlaybackPosition(id: SourceTrackId) {
-  const { playback } = usePlayback();
-  const progress = usePlaybackProgress();
-  const key = trackKey(id);
-  if (
-    playback.track === null ||
-    trackKey(playback.track) !== key ||
-    progress.stateVersion !== playback.stateVersion
-  ) {
-    return null;
-  }
-  return progress.positionMs;
-}
-
 function formatOffset(offsetMs: number) {
   return `${offsetMs >= 0 ? "+" : ""}${(offsetMs / 1_000).toFixed(1)} s`;
 }
@@ -127,7 +113,6 @@ export function LyricsView({ trackId }: { trackId: SourceTrackId }) {
   const [layers, setLayers] = useState<string[]>(["translation"]);
   const [offsetMs, setOffsetMs] = useState(0);
   const viewportRef = useRef<HTMLDivElement>(null);
-  const positionMs = usePlaybackPosition(trackId);
 
   useEffect(() => {
     setOffsetMs(0);
@@ -163,7 +148,16 @@ export function LyricsView({ trackId }: { trackId: SourceTrackId }) {
   const lines = useMemo(() => displayLines(lyrics), [lyrics]);
   const showTranslation = layers.includes("translation");
   const showRomanization = layers.includes("romanization");
-  const activeIndex = activeLineIndex(lines, positionMs, offsetMs);
+  const activeIndex = usePlaybackProgressValue((progress, playback) => {
+    if (
+      playback.track === null ||
+      trackKey(playback.track) !== key ||
+      progress.stateVersion !== playback.stateVersion
+    ) {
+      return -1;
+    }
+    return activeLineIndex(lines, progress.positionMs, offsetMs);
+  });
   const virtualizer = useVirtualizer({
     count: lines.length,
     getScrollElement: () => viewportRef.current,

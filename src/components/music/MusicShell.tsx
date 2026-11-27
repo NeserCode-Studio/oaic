@@ -43,6 +43,7 @@ import {
   seekPlayback,
   setPlaybackMode,
 } from "@/lib/music-api";
+import type { AppError, PlaybackSnapshot, Track } from "@/shared/music";
 import {
   playNextTrack,
   playPreviousTrack,
@@ -65,6 +66,7 @@ const navigationItems: NavigationItem[] = [
   { to: "/playlists", labelKey: "Music.nav.playlists", icon: ListMusic },
   { to: "/downloads", labelKey: "Music.nav.downloads", icon: Download },
 ];
+const PLAYER_SEEK_STEP_MS = 5_000;
 
 function MusicNavigation() {
   const { t } = useI18n();
@@ -204,13 +206,118 @@ function QueueHoverCard() {
   );
 }
 
+function PlayerProgress({
+  hasTrack,
+  playback,
+  playbackFailure,
+  track,
+}: {
+  hasTrack: boolean;
+  playback: PlaybackSnapshot;
+  playbackFailure: AppError | null;
+  track: Track | null;
+}) {
+  const { t } = useI18n();
+  const progress = usePlaybackProgress();
+  const [seekValue, setSeekValue] = useState<number | null>(null);
+  const [seekCommitted, setSeekCommitted] = useState(false);
+  const seekStartStateVersion = useRef<number | null>(null);
+  // Radix emits a matching onValueChange after onValueCommit for keyboard steps.
+  const lastCommittedValue = useRef<number | null>(null);
+  const durationMs = progress.durationMs || track?.durationMs || 0;
+  const livePositionMs =
+    durationMs > 0
+      ? Math.min(progress.positionMs, durationMs)
+      : progress.positionMs;
+  const bufferedUntilMs =
+    durationMs > 0
+      ? Math.min(durationMs, livePositionMs + progress.bufferedMs)
+      : livePositionMs + progress.bufferedMs;
+  const loading =
+    playback.state === "resolving" || playback.state === "buffering";
+  const seekPositionMs = seekValue;
+  const progressValue = seekValue ?? livePositionMs;
+
+  useEffect(() => {
+    seekStartStateVersion.current = null;
+    lastCommittedValue.current = null;
+    setSeekValue(null);
+    setSeekCommitted(false);
+  }, [playback.track?.nativeId, playback.track?.source]);
+
+  useEffect(() => {
+    if (!seekCommitted || seekValue === null || seekPositionMs === null) return;
+    if (
+      playbackFailure ||
+      playback.state === "idle" ||
+      playback.state === "error"
+    ) {
+      seekStartStateVersion.current = null;
+      lastCommittedValue.current = null;
+      setSeekValue(null);
+      setSeekCommitted(false);
+      return;
+    }
+    if (
+      seekStartStateVersion.current !== null &&
+      progress.stateVersion !== seekStartStateVersion.current &&
+      progress.stateVersion === playback.stateVersion &&
+      Math.abs(progress.positionMs - seekPositionMs) <= 500
+    ) {
+      seekStartStateVersion.current = null;
+      lastCommittedValue.current = null;
+      setSeekValue(null);
+      setSeekCommitted(false);
+    }
+  }, [
+    playback.state,
+    playback.stateVersion,
+    playbackFailure,
+    progress.positionMs,
+    progress.stateVersion,
+    seekCommitted,
+    seekPositionMs,
+    seekValue,
+  ]);
+
+  return (
+    <div className="text-muted-foreground flex w-full items-center gap-2 text-xs tabular-nums">
+      <span>{formatDuration(seekPositionMs ?? livePositionMs)}</span>
+      <Slider
+        aria-label={t("Music.player.progress")}
+        value={[progressValue]}
+        bufferedValue={bufferedUntilMs}
+        loading={loading}
+        onValueChange={([value]) => {
+          if (lastCommittedValue.current === value) {
+            lastCommittedValue.current = null;
+            return;
+          }
+          lastCommittedValue.current = null;
+          setSeekCommitted(false);
+          setSeekValue(value);
+        }}
+        onValueCommit={([value]) => {
+          seekStartStateVersion.current = playback.stateVersion;
+          lastCommittedValue.current = value;
+          setSeekCommitted(true);
+          setSeekValue(value);
+          void runPlaybackCommand(() => seekPlayback(value));
+        }}
+        max={durationMs}
+        step={PLAYER_SEEK_STEP_MS}
+        disabled={!hasTrack || durationMs === 0}
+        className="h-3 flex-1"
+      />
+      <span>{formatDuration(durationMs)}</span>
+    </div>
+  );
+}
+
 function PlayerBar() {
   const { t } = useI18n();
   const navigate = useNavigate();
   const snapshot = usePlayback();
-  const progress = usePlaybackProgress();
-  const [seekValue, setSeekValue] = useState<number | null>(null);
-  const [seekCommitted, setSeekCommitted] = useState(false);
   const { playback, queue, error } = snapshot;
   const playbackFailure = error ?? playback.error;
   const playbackFailureMessage = playbackFailure
@@ -227,47 +334,7 @@ function PlayerBar() {
   const playing = ["playing", "resolving", "buffering"].includes(
     playback.state
   );
-  const durationMs = progress.durationMs || track?.durationMs || 0;
-  const seekPositionMs =
-    seekValue === null ? null : Math.round((seekValue / 1000) * durationMs);
-  const progressValue =
-    seekValue ??
-    (durationMs > 0 ? (progress.positionMs / durationMs) * 1000 : 0);
   const repeatLabel = t(`Music.player.mode.${queue.mode}`);
-
-  useEffect(() => {
-    setSeekValue(null);
-    setSeekCommitted(false);
-  }, [playback.track?.nativeId, playback.track?.source]);
-
-  useEffect(() => {
-    if (!seekCommitted || seekValue === null || seekPositionMs === null) return;
-    if (
-      playbackFailure ||
-      playback.state === "idle" ||
-      playback.state === "error"
-    ) {
-      setSeekValue(null);
-      setSeekCommitted(false);
-      return;
-    }
-    if (
-      progress.stateVersion === playback.stateVersion &&
-      Math.abs(progress.positionMs - seekPositionMs) <= 500
-    ) {
-      setSeekValue(null);
-      setSeekCommitted(false);
-    }
-  }, [
-    playback.state,
-    playback.stateVersion,
-    playbackFailure,
-    progress.positionMs,
-    progress.stateVersion,
-    seekCommitted,
-    seekPositionMs,
-    seekValue,
-  ]);
 
   return (
     <footer className="bg-background grid h-20 shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-4 border-t px-4 max-[700px]:gap-2 max-[700px]:px-2">
@@ -297,10 +364,13 @@ function PlayerBar() {
           </span>
         </Tooltip>
         <div className="min-w-0">
-          <p className="truncate text-sm font-medium">
+          <p className="truncate text-sm font-medium" title={track?.title}>
             {track?.title ?? t("Music.player.noTrack")}
           </p>
-          <p className="text-muted-foreground truncate text-xs">
+          <p
+            className="text-muted-foreground truncate text-xs"
+            title={track?.artists.map((artist) => artist.name).join(", ")}
+          >
             {track?.artists.map((artist) => artist.name).join(", ") || "oaic"}
           </p>
         </div>
@@ -360,28 +430,12 @@ function PlayerBar() {
             {queue.mode === "repeat_one" ? <Repeat1 /> : <Repeat2 />}
           </PlayerButton>
         </div>
-        <div className="text-muted-foreground flex w-full items-center gap-2 text-xs tabular-nums">
-          <span>{formatDuration(seekPositionMs ?? progress.positionMs)}</span>
-          <Slider
-            aria-label={t("Music.player.progress")}
-            value={[progressValue]}
-            onValueChange={([value]) => {
-              setSeekCommitted(false);
-              setSeekValue(value);
-            }}
-            onValueCommit={([value]) => {
-              setSeekCommitted(true);
-              setSeekValue(value);
-              void runPlaybackCommand(() =>
-                seekPlayback(Math.round((value / 1000) * durationMs))
-              );
-            }}
-            max={1000}
-            disabled={!hasTrack || durationMs === 0}
-            className="h-3 flex-1"
-          />
-          <span>{formatDuration(durationMs)}</span>
-        </div>
+        <PlayerProgress
+          hasTrack={hasTrack}
+          playback={playback}
+          playbackFailure={playbackFailure}
+          track={track}
+        />
       </div>
 
       <div className="flex min-w-0 items-center justify-end gap-1">

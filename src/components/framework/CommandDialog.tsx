@@ -119,14 +119,14 @@ export default function CommandMenu() {
       value: "navigate::/",
       icon: Home,
       label: t("Command.turnto.home"),
-      shortcut: "⌘H",
+      shortcut: "Ctrl+H",
       keywords: ["home", "index", "首页", "主页"],
     },
     {
       value: "settings::open",
       icon: Settings,
       label: t("Command.turnto.settings"),
-      shortcut: "⌘S",
+      shortcut: "Ctrl+,",
       keywords: ["settings", "设置", "配置", "选项", "preferences"],
     },
     {
@@ -176,10 +176,21 @@ export default function CommandMenu() {
   const handleInputChange = useMemoizedFn((val: string) => setCmdkSearch(val));
 
   const openShortcut = useMemoizedFn((e: KeyboardEvent) => {
-    if (e.key === "k" && (e.metaKey || e.ctrlKey)) {
+    const modifier = e.metaKey || e.ctrlKey;
+    if (modifier && e.key.toLowerCase() === "k") {
       e.preventDefault();
       setOpen((prev) => !prev);
       setCmdkSearch("");
+      return;
+    }
+    if (modifier && e.key === ",") {
+      e.preventDefault();
+      openSettings();
+      return;
+    }
+    if (modifier && e.key.toLowerCase() === "h") {
+      e.preventDefault();
+      navigator("/");
     }
   });
 

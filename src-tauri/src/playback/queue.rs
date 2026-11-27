@@ -76,6 +76,9 @@ impl PlaybackQueue {
 
     pub fn prepare_next(&self) -> Option<Track> {
         let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        if let Some(index) = prepared_next_index(&state) {
+            return Some(state.snapshot.items[index].track.clone());
+        }
         let Some(target) = next_index(&state.snapshot, state.snapshot.current_index) else {
             state.prepared_next = None;
             return None;
@@ -113,6 +116,7 @@ impl PlaybackQueue {
                 state.snapshot.current_index =
                     state.snapshot.current_index.map(|current| current + 1);
             }
+            state.prepared_next = None;
             state.snapshot.items.insert(index, item.clone());
             Ok(Some(item))
         })
@@ -202,6 +206,7 @@ impl PlaybackQueue {
             let current_id = current_item(&state.snapshot).map(|item| item.queue_id);
             let item = state.snapshot.items.remove(old_index);
             state.snapshot.items.insert(new_index, item);
+            state.prepared_next = None;
             state.snapshot.current_index = current_id.and_then(|current_id| {
                 state
                     .snapshot
@@ -653,5 +658,44 @@ mod tests {
         let prepared = queue.prepare_next().expect("prepare next");
         let next = queue.next().expect("next").expect("next track");
         assert_eq!(prepared.id, next.id);
+    }
+
+    #[test]
+    fn repeated_shuffle_preparation_keeps_the_same_candidate() {
+        let queue = queue();
+        queue.play_now(track("1")).expect("play first");
+        queue.insert(track("2"), None).expect("insert second");
+        queue.insert(track("3"), None).expect("insert third");
+        queue.set_mode(PlaybackMode::Shuffle).expect("shuffle");
+        let prepared = queue.prepare_next().expect("prepare next");
+        for _ in 0..8 {
+            assert_eq!(queue.prepare_next().expect("prepare again").id, prepared.id);
+        }
+        assert_eq!(queue.next().expect("next").expect("track").id, prepared.id);
+    }
+
+    #[test]
+    fn shuffle_queue_mutations_invalidate_the_prepared_candidate() {
+        let queue = queue();
+        queue.play_now(track("1")).expect("play first");
+        queue.insert(track("2"), None).expect("insert second");
+        queue.insert(track("3"), None).expect("insert third");
+        queue.set_mode(PlaybackMode::Shuffle).expect("shuffle");
+        queue.prepare_next().expect("prepare next");
+        let inserted = queue.insert(track("4"), Some(1)).expect("insert new next");
+        assert!(queue
+            .state
+            .lock()
+            .expect("queue state")
+            .prepared_next
+            .is_none());
+        queue.prepare_next().expect("prepare again");
+        queue.reorder(inserted.queue_id, 3).expect("move candidate");
+        assert!(queue
+            .state
+            .lock()
+            .expect("queue state")
+            .prepared_next
+            .is_none());
     }
 }

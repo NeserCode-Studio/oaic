@@ -1,7 +1,7 @@
 use std::{
     sync::{
         atomic::{AtomicU32, AtomicU64, Ordering},
-        Arc, Mutex, Weak,
+        Arc, Mutex, TryLockError, Weak,
     },
     thread,
     time::{Duration, Instant},
@@ -17,12 +17,15 @@ use crate::{
         async_util::sleep_until, media_fetch::MediaFetchService, CancellationToken,
         MediaResolutionService,
     },
-    storage::{CacheStats, Database, PlaybackQueueStore, DEFAULT_CACHE_CAPACITY_BYTES},
+    storage::{
+        AudioEffectStore, CacheStats, Database, PlaybackQueueStore, DEFAULT_CACHE_CAPACITY_BYTES,
+    },
 };
 
 use super::{
-    load_media, AudioCache, AudioDecoder, AudioInfo, AudioOutput, LoadedSource, MediaPrefetcher,
-    NextTrackPrefetch, PcmChunk, PcmOutputSender, PlaybackQueue, QueueEventSink, QueueRemoval,
+    load_media, AudioCache, AudioDecode, AudioDecoder, AudioEffectSettings, AudioInfo, AudioOutput,
+    EffectProcessor, LoadedSource, MediaPrefetcher, NextTrackPrefetch, PcmChunk, PcmOutputSender,
+    PlaybackQueue, QueueEventSink, QueueRemoval, SharedAudioEffectSettings,
 };
 
 const CONTROL_POLL_INTERVAL: Duration = Duration::from_millis(5);
@@ -56,6 +59,8 @@ pub struct PlaybackEngine {
     next_command: AtomicU64,
     volume: Arc<AtomicU32>,
     audio_cache: Option<Arc<AudioCache>>,
+    effect_settings: Arc<SharedAudioEffectSettings>,
+    effect_store: Option<AudioEffectStore>,
 }
 
 impl PlaybackEngine {
@@ -69,15 +74,17 @@ impl PlaybackEngine {
             DEFAULT_CACHE_CAPACITY_BYTES,
         )?);
         let queue = Arc::new(PlaybackQueue::restore(Arc::new(PlaybackQueueStore::new(
-            database,
+            Arc::clone(&database),
         )))?);
+        let effect_store = AudioEffectStore::new(database);
+        let effect_settings = Arc::new(SharedAudioEffectSettings::new(effect_store.load()?));
         let prefetch = Arc::new(MediaPrefetcher::new(
             Arc::clone(&resolver),
             Arc::clone(&fetcher),
             Arc::clone(&cache),
         ));
         let volume = queue.volume()?.unwrap_or(0.7);
-        let mut engine = Self::with_components(
+        let mut engine = Self::with_components_and_effects(
             Arc::new(NativePlaybackBackend {
                 resolver,
                 fetcher,
@@ -85,8 +92,10 @@ impl PlaybackEngine {
             }),
             queue,
             Some(prefetch),
+            Arc::clone(&effect_settings),
         );
         engine.audio_cache = Some(cache);
+        engine.effect_store = Some(effect_store);
         engine.volume.store(volume.to_bits(), Ordering::Release);
         Ok(engine)
     }
@@ -109,10 +118,25 @@ impl PlaybackEngine {
         Self::with_components(backend, queue, None)
     }
 
+    #[cfg(test)]
     fn with_components(
         backend: Arc<dyn PlaybackBackend>,
         queue: Arc<PlaybackQueue>,
         prefetch: Option<Arc<dyn NextTrackPrefetch>>,
+    ) -> Self {
+        Self::with_components_and_effects(
+            backend,
+            queue,
+            prefetch,
+            Arc::new(SharedAudioEffectSettings::default()),
+        )
+    }
+
+    fn with_components_and_effects(
+        backend: Arc<dyn PlaybackBackend>,
+        queue: Arc<PlaybackQueue>,
+        prefetch: Option<Arc<dyn NextTrackPrefetch>>,
+        effect_settings: Arc<SharedAudioEffectSettings>,
     ) -> Self {
         Self {
             state: Arc::new(StateStore::default()),
@@ -124,7 +148,25 @@ impl PlaybackEngine {
             next_command: AtomicU64::new(1),
             volume: Arc::new(AtomicU32::new(0.7_f32.to_bits())),
             audio_cache: None,
+            effect_settings,
+            effect_store: None,
         }
+    }
+
+    pub fn audio_effect_settings(&self) -> AudioEffectSettings {
+        self.effect_settings.snapshot()
+    }
+
+    pub fn set_audio_effect_settings(
+        &self,
+        settings: AudioEffectSettings,
+    ) -> Result<AudioEffectSettings, AppError> {
+        settings.validate()?;
+        if let Some(store) = &self.effect_store {
+            store.save(&settings)?;
+        }
+        self.effect_settings.replace(settings.clone());
+        Ok(settings)
     }
 
     pub fn audio_cache_stats(&self) -> Result<CacheStats, AppError> {
@@ -174,6 +216,10 @@ impl PlaybackEngine {
     }
 
     pub fn insert_track(&self, track: Track, index: Option<usize>) -> Result<QueueItem, AppError> {
+        let _control = self
+            .queue_control
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         let item = self.queue.insert(track, index)?;
         self.schedule_prefetch();
         Ok(item)
@@ -184,6 +230,10 @@ impl PlaybackEngine {
         queue_id: u64,
         new_index: usize,
     ) -> Result<QueueSnapshot, AppError> {
+        let _control = self
+            .queue_control
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         let snapshot = self.queue.reorder(queue_id, new_index)?;
         self.schedule_prefetch();
         Ok(snapshot)
@@ -203,6 +253,10 @@ impl PlaybackEngine {
     }
 
     pub fn set_playback_mode(&self, mode: PlaybackMode) -> Result<QueueSnapshot, AppError> {
+        let _control = self
+            .queue_control
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         let snapshot = self.queue.set_mode(mode)?;
         self.schedule_prefetch();
         Ok(snapshot)
@@ -436,6 +490,24 @@ impl PlaybackEngine {
             .active
             .lock()
             .unwrap_or_else(|error| error.into_inner());
+        if active.is_none() {
+            let track = self.queue.current().ok_or_else(not_active)?;
+            if track.duration_ms > 0 && position_ms > track.duration_ms {
+                return Err(engine_error(
+                    AppErrorKind::InvalidInput,
+                    "playback_seek_out_of_range",
+                ));
+            }
+            let command = self.next_command.fetch_add(1, Ordering::Relaxed);
+            self.state
+                .begin(command, track.id.clone(), position_ms, true);
+            if let Some(prefetch) = &self.prefetch {
+                prefetch.cancel();
+            }
+            *active =
+                Some(self.spawn_worker(command, track.id, QualityLevel::Lossless, position_ms));
+            return Ok(command);
+        }
         let current = active.as_ref().ok_or_else(not_active)?;
         let snapshot = self.state.snapshot();
         if snapshot.duration_ms > 0 && position_ms > snapshot.duration_ms {
@@ -482,6 +554,7 @@ impl PlaybackEngine {
         let shared = Arc::new(ActiveShared {
             start_at_ms: AtomicU64::new(start_at_ms),
             volume: Arc::clone(&self.volume),
+            effects: Arc::clone(&self.effect_settings),
             ..ActiveShared::default()
         });
         let worker_shared = Arc::clone(&shared);
@@ -549,6 +622,78 @@ impl PlaybackEngine {
         schedule_next(&self.queue, &self.prefetch, &current.track, current.quality);
     }
 
+    fn commit_gapless_next(
+        &self,
+        command: u64,
+        current_track: &SourceTrackId,
+        prepared_track: &SourceTrackId,
+        next_info: &AudioInfo,
+        shared: &Arc<ActiveShared>,
+    ) -> GaplessCommit {
+        let _control = loop {
+            if shared.cancellation.is_cancelled() {
+                return GaplessCommit::Stop;
+            }
+            if shared.seek_pending() {
+                return GaplessCommit::Seek;
+            }
+            match self.queue_control.try_lock() {
+                Ok(control) => break control,
+                Err(TryLockError::Poisoned(error)) => break error.into_inner(),
+                Err(TryLockError::WouldBlock) => thread::sleep(CONTROL_POLL_INTERVAL),
+            }
+        };
+        let mut active = self
+            .active
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let snapshot = self.state.snapshot();
+        let Some(current) = active.as_mut() else {
+            return GaplessCommit::Stop;
+        };
+        if current.id != command
+            || current.track != *current_track
+            || snapshot.command_version != command
+            || snapshot.track.as_ref() != Some(current_track)
+            || !matches!(
+                snapshot.state,
+                PlaybackState::Playing | PlaybackState::Paused
+            )
+        {
+            return GaplessCommit::Stop;
+        }
+        let Some(expected) = self.queue.prepare_next() else {
+            return GaplessCommit::NoNext;
+        };
+        if expected.id != *prepared_track {
+            return GaplessCommit::Retry;
+        }
+        let Ok(Some(next)) = self.queue.next() else {
+            return GaplessCommit::NoNext;
+        };
+        debug_assert_eq!(next.id, *prepared_track);
+        let rendered_base_frames = shared
+            .rendered_base_frames
+            .load(Ordering::Acquire)
+            .saturating_add(shared.sent_frames.load(Ordering::Acquire));
+        if self
+            .state
+            .gapless_next(
+                command,
+                next.id.clone(),
+                next_info.duration_ms.unwrap_or(0),
+                shared,
+                next_info,
+                rendered_base_frames,
+            )
+            .is_none()
+        {
+            return GaplessCommit::Stop;
+        }
+        current.track = next.id.clone();
+        GaplessCommit::Committed(next)
+    }
+
     fn play_next_after_end(self: &Arc<Self>, ended_command: u64) {
         let _control = self
             .queue_control
@@ -584,6 +729,14 @@ impl PlaybackEngine {
             );
         }
     }
+}
+
+enum GaplessCommit {
+    Committed(Track),
+    NoNext,
+    Retry,
+    Seek,
+    Stop,
 }
 
 impl Drop for PlaybackEngine {
@@ -630,7 +783,9 @@ struct ActiveShared {
     seek_interrupt: Mutex<CancellationToken>,
     start_at_ms: AtomicU64,
     sent_frames: AtomicU64,
+    rendered_base_frames: AtomicU64,
     volume: Arc<AtomicU32>,
+    effects: Arc<SharedAudioEffectSettings>,
 }
 
 impl ActiveShared {
@@ -686,6 +841,18 @@ impl ActiveShared {
     fn reset_position(&self, position_ms: u64) {
         self.start_at_ms.store(position_ms, Ordering::Release);
         self.sent_frames.store(0, Ordering::Release);
+        self.rendered_base_frames.store(0, Ordering::Release);
+    }
+
+    fn begin_next_track(&self, info: &AudioInfo, rendered_base_frames: u64) {
+        self.start_at_ms.store(0, Ordering::Release);
+        self.sent_frames.store(0, Ordering::Release);
+        self.rendered_base_frames
+            .store(rendered_base_frames, Ordering::Release);
+        *self
+            .audio_info
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = Some(info.clone());
     }
 
     fn volume(&self) -> f32 {
@@ -707,38 +874,20 @@ fn stop_worker(mut active: ActivePlayback) {
 }
 
 trait PlaybackBackend: Send + Sync + 'static {
-    fn load(
+    fn load_decoder(
         &self,
         track: &SourceTrackId,
         quality: QualityLevel,
         start_at_ms: u64,
         cancellation: &CancellationToken,
-    ) -> Result<LoadedMedia, AppError>;
+    ) -> Result<Box<dyn AudioDecode>, AppError>;
+
+    fn create_output(&self, info: &AudioInfo) -> Result<Arc<dyn PlaybackAudioOutput>, AppError>;
 }
 
 struct LoadedMedia {
     decoder: Box<dyn AudioDecode>,
     output: Arc<dyn PlaybackAudioOutput>,
-}
-
-trait AudioDecode: Send {
-    fn info(&self) -> &AudioInfo;
-    fn seek(&mut self, position_ms: u64) -> Result<(), AppError>;
-    fn next_chunk(&mut self) -> Result<Option<PcmChunk>, AppError>;
-}
-
-impl AudioDecode for AudioDecoder {
-    fn info(&self) -> &AudioInfo {
-        self.info()
-    }
-
-    fn seek(&mut self, position_ms: u64) -> Result<(), AppError> {
-        self.seek(position_ms)
-    }
-
-    fn next_chunk(&mut self) -> Result<Option<PcmChunk>, AppError> {
-        self.next_chunk()
-    }
 }
 
 trait PlaybackAudioOutput: Send + Sync + 'static {
@@ -754,6 +903,7 @@ trait PlaybackAudioOutput: Send + Sync + 'static {
     fn rendered_frames(&self) -> u64;
     fn stream_failed(&self) -> bool;
     fn set_volume(&self, volume: f32);
+    fn supports(&self, info: &AudioInfo) -> bool;
 }
 
 struct NativePlaybackOutput {
@@ -795,6 +945,11 @@ impl PlaybackAudioOutput for NativePlaybackOutput {
     fn set_volume(&self, volume: f32) {
         self.output.set_volume(volume);
     }
+
+    fn supports(&self, info: &AudioInfo) -> bool {
+        let config = self.output.config();
+        config.sample_rate_hz == info.sample_rate_hz && config.channels == info.channels
+    }
 }
 
 struct NativePlaybackBackend {
@@ -804,13 +959,13 @@ struct NativePlaybackBackend {
 }
 
 impl PlaybackBackend for NativePlaybackBackend {
-    fn load(
+    fn load_decoder(
         &self,
         track: &SourceTrackId,
         quality: QualityLevel,
         start_at_ms: u64,
         cancellation: &CancellationToken,
-    ) -> Result<LoadedMedia, AppError> {
+    ) -> Result<Box<dyn AudioDecode>, AppError> {
         let loaded = load_media(
             &self.resolver,
             &self.fetcher,
@@ -826,12 +981,13 @@ impl PlaybackBackend for NativePlaybackBackend {
         if start_at_ms > 0 {
             decoder.seek(start_at_ms)?;
         }
-        let output = AudioOutput::new(decoder.info())?;
+        Ok(Box::new(decoder))
+    }
+
+    fn create_output(&self, info: &AudioInfo) -> Result<Arc<dyn PlaybackAudioOutput>, AppError> {
+        let output = AudioOutput::new(info)?;
         let sender = output.sender();
-        Ok(LoadedMedia {
-            decoder: Box::new(decoder),
-            output: Arc::new(NativePlaybackOutput { output, sender }),
-        })
+        Ok(Arc::new(NativePlaybackOutput { output, sender }))
     }
 }
 
@@ -857,9 +1013,9 @@ fn run_playback(
         queue,
         prefetch,
     } = services;
-    let loaded = backend.load(&track, quality, start_at_ms, &shared.cancellation);
-    let mut loaded = match loaded {
-        Ok(loaded) => loaded,
+    let decoder = backend.load_decoder(&track, quality, start_at_ms, &shared.cancellation);
+    let decoder = match decoder {
+        Ok(decoder) => decoder,
         Err(error) => {
             fail(&state, &shared, command, error);
             return;
@@ -868,9 +1024,19 @@ fn run_playback(
     if shared.cancellation.is_cancelled() {
         return;
     }
-    let info = loaded.decoder.info().clone();
+    let output = match backend.create_output(decoder.info()) {
+        Ok(output) => output,
+        Err(error) => {
+            fail(&state, &shared, command, error);
+            return;
+        }
+    };
+    let mut loaded = LoadedMedia { decoder, output };
+    let mut track = track;
+    let mut info = loaded.decoder.info().clone();
+    let mut effects = EffectProcessor::new(shared.effects.snapshot(), &info, start_at_ms);
     loaded.output.set_volume(shared.volume());
-    let duration_ms = info.duration_ms.unwrap_or(0);
+    let mut duration_ms = info.duration_ms.unwrap_or(0);
     *shared
         .audio_info
         .lock()
@@ -924,9 +1090,15 @@ fn run_playback(
         if shared.cancellation.is_cancelled() {
             return;
         }
-        if let Err(error) = process_seek(&state, &shared, command, &mut loaded) {
-            fail(&state, &shared, command, error);
-            return;
+        match process_seek(&state, &shared, command, &mut loaded) {
+            Ok(Some(position_ms)) => {
+                effects = EffectProcessor::new(shared.effects.snapshot(), &info, position_ms);
+            }
+            Ok(None) => {}
+            Err(error) => {
+                fail(&state, &shared, command, error);
+                return;
+            }
         }
         loop {
             if shared.cancellation.is_cancelled() {
@@ -951,6 +1123,9 @@ fn run_playback(
             match loaded.decoder.next_chunk() {
                 Ok(Some(chunk)) => {
                     let frames = chunk.frames as u64;
+                    let mut chunk = chunk;
+                    effects.update_settings(shared.effects.snapshot(), &info);
+                    effects.process(&mut chunk);
                     if let Err(error) =
                         loaded
                             .output
@@ -971,8 +1146,62 @@ fn run_playback(
                 }
             }
         }
+        if shared.effects.snapshot().gapless_enabled {
+            let next = queue.prepare_next().map(|next_track| {
+                let prepared = prefetch
+                    .as_ref()
+                    .and_then(|prefetch| prefetch.take_prepared(&next_track.id, quality));
+                match prepared {
+                    Some(decoder) => Ok(decoder),
+                    None => {
+                        if let Some(prefetch) = &prefetch {
+                            prefetch.cancel();
+                        }
+                        backend.load_decoder(&next_track.id, quality, 0, &shared.cancellation)
+                    }
+                }
+                .map(|decoder| (next_track, decoder))
+            });
+            match next {
+                Some(Ok((next_track, next_decoder))) => {
+                    let next_info = next_decoder.info().clone();
+                    if loaded.output.supports(&next_info) {
+                        let Some(engine) = engine.upgrade() else {
+                            return;
+                        };
+                        match engine.commit_gapless_next(
+                            command,
+                            &track,
+                            &next_track.id,
+                            &next_info,
+                            &shared,
+                        ) {
+                            GaplessCommit::Committed(next) => {
+                                loaded.decoder = next_decoder;
+                                track = next.id;
+                                info = next_info;
+                                duration_ms = info.duration_ms.unwrap_or(0);
+                                effects = EffectProcessor::new(shared.effects.snapshot(), &info, 0);
+                                schedule_next(&queue, &prefetch, &track, quality);
+                                continue 'playback;
+                            }
+                            GaplessCommit::Retry => {
+                                thread::sleep(CONTROL_POLL_INTERVAL);
+                                continue 'playback;
+                            }
+                            GaplessCommit::Seek => continue 'playback,
+                            GaplessCommit::Stop => return,
+                            GaplessCommit::NoNext => {}
+                        }
+                    }
+                }
+                Some(Err(_)) => {}
+                None => {}
+            }
+        }
         while !shared.cancellation.is_cancelled()
-            && loaded.output.rendered_frames() < shared.sent_frames.load(Ordering::Acquire)
+            && rendered_track_frames(&shared, loaded.output.as_ref())
+                < shared.sent_frames.load(Ordering::Acquire)
         {
             if shared.seek_pending() {
                 continue 'playback;
@@ -1030,15 +1259,15 @@ fn process_seek(
     shared: &ActiveShared,
     command: u64,
     loaded: &mut LoadedMedia,
-) -> Result<(), AppError> {
+) -> Result<Option<u64>, AppError> {
     let Some(position_ms) = shared.take_seek() else {
-        return Ok(());
+        return Ok(None);
     };
     loaded.decoder.seek(position_ms)?;
     loaded.output.flush();
     shared.reset_position(position_ms);
     if shared.cancellation.is_cancelled() {
-        return Ok(());
+        return Ok(Some(position_ms));
     }
     if state.play_when_ready() {
         loaded.output.play()?;
@@ -1066,7 +1295,7 @@ fn process_seek(
             None,
         );
     }
-    Ok(())
+    Ok(Some(position_ms))
 }
 
 fn schedule_next(
@@ -1109,7 +1338,13 @@ fn run_progress(state: Arc<StateStore>, shared: Arc<ActiveShared>, command: u64)
         if snapshot.state == PlaybackState::Playing {
             if let Some((position_ms, buffered_ms)) = progress_values(&shared, snapshot.duration_ms)
             {
-                state.publish_progress(command, position_ms, snapshot.duration_ms, buffered_ms);
+                state.publish_progress(
+                    command,
+                    snapshot.state_version,
+                    position_ms,
+                    snapshot.duration_ms,
+                    buffered_ms,
+                );
             }
         }
         let deadline = Instant::now() + PROGRESS_INTERVAL;
@@ -1133,7 +1368,7 @@ fn refresh_active_position(state: &StateStore, shared: &ActiveShared, command: u
 fn progress_values(shared: &ActiveShared, duration_ms: u64) -> Option<(u64, u64)> {
     let output = shared.output()?;
     let info = shared.audio_info()?;
-    let rendered_frames = output.rendered_frames();
+    let rendered_frames = rendered_track_frames(shared, output.as_ref());
     let mut position = position_from_frames(
         shared.start_at_ms.load(Ordering::Acquire),
         rendered_frames,
@@ -1153,6 +1388,12 @@ fn progress_values(shared: &ActiveShared, duration_ms: u64) -> Option<(u64, u64)
         buffered_ms = 0;
     }
     Some((position, buffered_ms))
+}
+
+fn rendered_track_frames(shared: &ActiveShared, output: &dyn PlaybackAudioOutput) -> u64 {
+    output
+        .rendered_frames()
+        .saturating_sub(shared.rendered_base_frames.load(Ordering::Acquire))
 }
 
 fn position_from_frames(start_at_ms: u64, frames: u64, sample_rate_hz: u32) -> u64 {
@@ -1246,6 +1487,29 @@ impl StateStore {
         })
     }
 
+    fn gapless_next(
+        &self,
+        command: u64,
+        track: SourceTrackId,
+        duration_ms: u64,
+        shared: &ActiveShared,
+        info: &AudioInfo,
+        rendered_base_frames: u64,
+    ) -> Option<PlaybackSnapshot> {
+        self.update_scoped(Some(command), None, |state| {
+            state.snapshot.state = Some(if state.play_when_ready {
+                PlaybackState::Playing
+            } else {
+                PlaybackState::Paused
+            });
+            state.snapshot.track = Some(track);
+            state.snapshot.error = None;
+            state.snapshot.position_ms = 0;
+            state.snapshot.duration_ms = duration_ms;
+            shared.begin_next_track(info, rendered_base_frames);
+        })
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn transition(
         &self,
@@ -1281,7 +1545,14 @@ impl StateStore {
         }
     }
 
-    fn publish_progress(&self, command: u64, position_ms: u64, duration_ms: u64, buffered_ms: u64) {
+    fn publish_progress(
+        &self,
+        command: u64,
+        state_version: u64,
+        position_ms: u64,
+        duration_ms: u64,
+        buffered_ms: u64,
+    ) {
         let _publication = self
             .publication
             .lock()
@@ -1289,6 +1560,7 @@ impl StateStore {
         let event = {
             let mut state = self.inner.lock().unwrap_or_else(|error| error.into_inner());
             if state.snapshot.command_version != command
+                || state.snapshot.state_version != state_version
                 || state.snapshot.state != Some(PlaybackState::Playing)
             {
                 return;
@@ -1439,6 +1711,7 @@ mod tests {
         seeks: Arc<Mutex<Vec<u64>>>,
         tracks: Mutex<Vec<SourceTrackId>>,
         output: Arc<StubOutput>,
+        outputs_created: AtomicU64,
         block_load: AtomicBool,
         decode_error: AtomicBool,
     }
@@ -1450,6 +1723,7 @@ mod tests {
                 seeks: Arc::new(Mutex::new(Vec::new())),
                 tracks: Mutex::new(Vec::new()),
                 output: Arc::new(StubOutput::default()),
+                outputs_created: AtomicU64::new(0),
                 block_load: AtomicBool::new(false),
                 decode_error: AtomicBool::new(false),
             }
@@ -1460,7 +1734,10 @@ mod tests {
     struct StubPrefetch {
         tracks: Mutex<Vec<SourceTrackId>>,
         cancellations: AtomicU64,
+        prepared: Mutex<Option<PreparedStub>>,
     }
+
+    type PreparedStub = (SourceTrackId, QualityLevel, Box<dyn AudioDecode>);
 
     impl NextTrackPrefetch for StubPrefetch {
         fn schedule(&self, track: SourceTrackId, _quality: QualityLevel) {
@@ -1473,16 +1750,34 @@ mod tests {
         fn cancel(&self) {
             self.cancellations.fetch_add(1, Ordering::AcqRel);
         }
+
+        fn take_prepared(
+            &self,
+            track: &SourceTrackId,
+            quality: QualityLevel,
+        ) -> Option<Box<dyn AudioDecode>> {
+            let mut prepared = self
+                .prepared
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            if prepared
+                .as_ref()
+                .is_some_and(|(id, stored_quality, _)| id == track && *stored_quality == quality)
+            {
+                return prepared.take().map(|(_, _, decoder)| decoder);
+            }
+            None
+        }
     }
 
     impl PlaybackBackend for StubBackend {
-        fn load(
+        fn load_decoder(
             &self,
             track: &SourceTrackId,
             _quality: QualityLevel,
             start_at_ms: u64,
             cancellation: &CancellationToken,
-        ) -> Result<LoadedMedia, AppError> {
+        ) -> Result<Box<dyn AudioDecode>, AppError> {
             self.starts
                 .lock()
                 .unwrap_or_else(|error| error.into_inner())
@@ -1497,25 +1792,30 @@ mod tests {
                 }
                 thread::sleep(Duration::from_millis(2));
             }
+            Ok(Box::new(StubDecoder {
+                info: audio_info(),
+                seeks: Arc::clone(&self.seeks),
+                chunks: VecDeque::from([
+                    PcmChunk {
+                        samples: vec![1.0; 1_000],
+                        frames: 1_000,
+                    },
+                    PcmChunk {
+                        samples: vec![1.0; 1_000],
+                        frames: 1_000,
+                    },
+                ]),
+                fail: self.decode_error.load(Ordering::Acquire),
+            }))
+        }
+
+        fn create_output(
+            &self,
+            _info: &AudioInfo,
+        ) -> Result<Arc<dyn PlaybackAudioOutput>, AppError> {
+            self.outputs_created.fetch_add(1, Ordering::AcqRel);
             self.output.reset();
-            Ok(LoadedMedia {
-                decoder: Box::new(StubDecoder {
-                    info: audio_info(),
-                    seeks: Arc::clone(&self.seeks),
-                    chunks: VecDeque::from([
-                        PcmChunk {
-                            samples: vec![0.0; 1_000],
-                            frames: 1_000,
-                        },
-                        PcmChunk {
-                            samples: vec![0.0; 1_000],
-                            frames: 1_000,
-                        },
-                    ]),
-                    fail: self.decode_error.load(Ordering::Acquire),
-                }),
-                output: Arc::clone(&self.output) as Arc<dyn PlaybackAudioOutput>,
-            })
+            Ok(Arc::clone(&self.output) as Arc<dyn PlaybackAudioOutput>)
         }
     }
 
@@ -1557,9 +1857,13 @@ mod tests {
         rendered: AtomicU64,
         sent_frames: AtomicU64,
         flushes: AtomicU64,
+        pauses: AtomicU64,
+        plays: AtomicU64,
         stream_failed: AtomicBool,
+        incompatible: AtomicBool,
         fail_play: AtomicBool,
         volume: AtomicU32,
+        samples: Mutex<Vec<f32>>,
     }
 
     impl StubOutput {
@@ -1567,6 +1871,10 @@ mod tests {
             self.playing.store(false, Ordering::Release);
             self.rendered.store(0, Ordering::Release);
             self.sent_frames.store(0, Ordering::Release);
+            self.samples
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .clear();
         }
     }
 
@@ -1579,6 +1887,10 @@ mod tests {
         ) -> Result<(), AppError> {
             self.sent_frames
                 .fetch_add(chunk.frames as u64, Ordering::AcqRel);
+            self.samples
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .extend_from_slice(&chunk.samples);
             if self.auto_render.load(Ordering::Acquire) {
                 self.rendered
                     .fetch_add(chunk.frames as u64, Ordering::AcqRel);
@@ -1599,11 +1911,13 @@ mod tests {
                     "synthetic_output_start_failure",
                 ));
             }
+            self.plays.fetch_add(1, Ordering::AcqRel);
             self.playing.store(true, Ordering::Release);
             Ok(())
         }
 
         fn pause(&self) -> Result<(), AppError> {
+            self.pauses.fetch_add(1, Ordering::AcqRel);
             self.playing.store(false, Ordering::Release);
             Ok(())
         }
@@ -1619,6 +1933,10 @@ mod tests {
         fn set_volume(&self, volume: f32) {
             self.volume.store(volume.to_bits(), Ordering::Release);
         }
+
+        fn supports(&self, _info: &AudioInfo) -> bool {
+            !self.incompatible.load(Ordering::Acquire)
+        }
     }
 
     fn audio_info() -> AudioInfo {
@@ -1628,6 +1946,7 @@ mod tests {
             sample_rate_hz: 1_000,
             channels: 1,
             duration_ms: Some(2_000),
+            replay_gain: super::super::ReplayGainInfo::default(),
         }
     }
 
@@ -1740,6 +2059,167 @@ mod tests {
     }
 
     #[test]
+    fn gapless_next_reuses_output_and_advances_the_queue_once() {
+        let (engine, backend) = engine();
+        backend.block_load.store(true, Ordering::Release);
+        backend.output.auto_render.store(false, Ordering::Release);
+        engine
+            .set_audio_effect_settings(AudioEffectSettings {
+                gapless_enabled: true,
+                ..AudioEffectSettings::default()
+            })
+            .expect("enable gapless");
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let event_copy = Arc::clone(&events);
+        engine.set_event_sink(Arc::new(move |event| {
+            event_copy
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .push(event);
+        }));
+        engine
+            .play_now(queue_track("1"), QualityLevel::High)
+            .expect("play first");
+        let command = engine.snapshot().command_version;
+        engine
+            .insert_track(queue_track("2"), None)
+            .expect("queue second");
+        backend.block_load.store(false, Ordering::Release);
+
+        wait_until(|| {
+            engine.snapshot().state == PlaybackState::Playing
+                && engine.snapshot().track == Some(track_id("2"))
+                && backend.output.samples.lock().expect("samples").len() == 4_000
+        });
+        assert_eq!(engine.snapshot().command_version, command);
+        assert_eq!(engine.snapshot().position_ms, 0);
+        assert_eq!(engine.queue_snapshot().current_index, Some(1));
+        assert_eq!(backend.outputs_created.load(Ordering::Acquire), 1);
+        assert_eq!(backend.output.plays.load(Ordering::Acquire), 1);
+        assert_eq!(backend.output.pauses.load(Ordering::Acquire), 0);
+        assert_eq!(backend.output.flushes.load(Ordering::Acquire), 0);
+        assert_eq!(backend.output.samples.lock().expect("samples").len(), 4_000);
+        assert!(!events.lock().expect("events").iter().any(|event| {
+            event.payload.state == PlaybackState::Ended
+                && event.payload.track == Some(track_id("1"))
+        }));
+        thread::sleep(Duration::from_millis(30));
+        assert_eq!(engine.queue_snapshot().current_index, Some(1));
+        assert_eq!(backend.tracks.lock().expect("tracks").len(), 2);
+        engine.stop().expect("stop");
+    }
+
+    #[test]
+    fn gapless_next_consumes_the_prepared_decoder_without_reloading_media() {
+        let (engine, backend, prefetch) = engine_with_prefetch();
+        backend.block_load.store(true, Ordering::Release);
+        engine
+            .set_audio_effect_settings(AudioEffectSettings {
+                gapless_enabled: true,
+                ..AudioEffectSettings::default()
+            })
+            .expect("enable gapless");
+        engine
+            .play_now(queue_track("1"), QualityLevel::High)
+            .expect("play first");
+        engine
+            .insert_track(queue_track("2"), None)
+            .expect("queue second");
+        *prefetch.prepared.lock().expect("prepared decoder") = Some((
+            track_id("2"),
+            QualityLevel::High,
+            Box::new(StubDecoder {
+                info: audio_info(),
+                seeks: Arc::clone(&backend.seeks),
+                chunks: VecDeque::from([
+                    PcmChunk {
+                        samples: vec![1.0; 1_000],
+                        frames: 1_000,
+                    },
+                    PcmChunk {
+                        samples: vec![1.0; 1_000],
+                        frames: 1_000,
+                    },
+                ]),
+                fail: false,
+            }),
+        ));
+        backend.block_load.store(false, Ordering::Release);
+
+        wait_until(|| {
+            engine.snapshot().state == PlaybackState::Playing
+                && engine.snapshot().track == Some(track_id("2"))
+                && backend.output.samples.lock().expect("samples").len() == 4_000
+        });
+        assert_eq!(backend.tracks.lock().expect("tracks").len(), 1);
+        assert_eq!(backend.outputs_created.load(Ordering::Acquire), 1);
+        assert_eq!(backend.output.samples.lock().expect("samples").len(), 4_000);
+        engine.stop().expect("stop");
+    }
+
+    #[test]
+    fn gapless_incompatible_output_uses_the_explicit_rebuild_fallback() {
+        let (engine, backend) = engine();
+        backend.block_load.store(true, Ordering::Release);
+        backend.output.incompatible.store(true, Ordering::Release);
+        engine
+            .set_audio_effect_settings(AudioEffectSettings {
+                gapless_enabled: true,
+                ..AudioEffectSettings::default()
+            })
+            .expect("enable gapless");
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let event_copy = Arc::clone(&events);
+        engine.set_event_sink(Arc::new(move |event| {
+            event_copy
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .push(event);
+        }));
+        engine
+            .play_now(queue_track("1"), QualityLevel::High)
+            .expect("play first");
+        engine
+            .insert_track(queue_track("2"), None)
+            .expect("queue second");
+        backend.block_load.store(false, Ordering::Release);
+
+        wait_until(|| {
+            engine.snapshot().state == PlaybackState::Ended
+                && engine.snapshot().track == Some(track_id("2"))
+        });
+        assert_eq!(engine.queue_snapshot().current_index, Some(1));
+        assert_eq!(backend.outputs_created.load(Ordering::Acquire), 2);
+        assert_eq!(backend.output.plays.load(Ordering::Acquire), 2);
+        assert!(backend.output.pauses.load(Ordering::Acquire) >= 2);
+        assert!(events.lock().expect("events").iter().any(|event| {
+            event.payload.state == PlaybackState::Ended
+                && event.payload.track == Some(track_id("1"))
+        }));
+    }
+
+    #[test]
+    fn gapless_transition_rejects_stale_progress_from_the_previous_track() {
+        let state = StateStore::default();
+        let shared = ActiveShared::default();
+        state.begin(7, track_id("1"), 0, true);
+        let previous = state.snapshot();
+        let next_info = AudioInfo {
+            duration_ms: Some(4_000),
+            ..audio_info()
+        };
+        state
+            .gapless_next(7, track_id("2"), 4_000, &shared, &next_info, 2_000)
+            .expect("advance to next track");
+
+        state.publish_progress(7, previous.state_version, 2_000, 2_000, 0);
+        let snapshot = state.snapshot();
+        assert_eq!(snapshot.track, Some(track_id("2")));
+        assert_eq!(snapshot.position_ms, 0);
+        assert_eq!(snapshot.duration_ms, 4_000);
+    }
+
+    #[test]
     fn cancelled_load_cannot_replace_the_latest_playback() {
         let (engine, backend) = engine();
         backend.block_load.store(true, Ordering::Release);
@@ -1827,6 +2307,36 @@ mod tests {
     }
 
     #[test]
+    fn audio_effect_settings_validate_and_reach_the_pcm_worker() {
+        let (engine, backend) = engine();
+        let settings = AudioEffectSettings {
+            fade_enabled: true,
+            fade_duration_ms: 100,
+            ..AudioEffectSettings::default()
+        };
+        assert_eq!(
+            engine
+                .set_audio_effect_settings(settings.clone())
+                .expect("save effect settings"),
+            settings
+        );
+        let invalid = AudioEffectSettings {
+            fade_duration_ms: 10_001,
+            ..settings
+        };
+        assert!(engine.set_audio_effect_settings(invalid).is_err());
+        assert_eq!(engine.audio_effect_settings().fade_duration_ms, 100);
+
+        engine
+            .play_track(track(), QualityLevel::High)
+            .expect("play with fade");
+        wait_until(|| engine.snapshot().state == PlaybackState::Ended);
+        let samples = backend.output.samples.lock().expect("samples");
+        assert_eq!(samples[0], 0.0);
+        assert!((samples[50] - 0.5).abs() < 0.001);
+    }
+
+    #[test]
     fn seek_reuses_the_active_decoder_and_flushes_stale_output() {
         let (engine, backend) = engine();
         backend.output.auto_render.store(false, Ordering::Release);
@@ -1841,6 +2351,37 @@ mod tests {
         assert_eq!(*backend.seeks.lock().expect("seeks"), vec![500]);
         assert_eq!(backend.output.flushes.load(Ordering::Acquire), 1);
         assert_eq!(engine.snapshot().command_version, second);
+        engine.stop().expect("stop");
+    }
+
+    #[test]
+    fn seek_from_idle_starts_the_restored_current_track() {
+        let (engine, backend) = engine();
+        engine
+            .queue
+            .insert(queue_track("123"), None)
+            .expect("insert queue track");
+        let item = engine
+            .queue
+            .snapshot()
+            .items
+            .first()
+            .cloned()
+            .expect("queue item");
+        engine.queue.play(item.queue_id).expect("select queue item");
+
+        engine.seek(500).expect("seek idle queue");
+        wait_until(|| !backend.starts.lock().expect("starts").is_empty());
+        assert_eq!(*backend.starts.lock().expect("starts"), vec![500]);
+        assert_eq!(
+            backend
+                .tracks
+                .lock()
+                .expect("tracks")
+                .first()
+                .map(|track| track.native_id.clone()),
+            Some("123".to_string())
+        );
         engine.stop().expect("stop");
     }
 

@@ -67,6 +67,7 @@ let started = false;
 let queueRefresh = Promise.resolve();
 const controlListeners = new Set<() => void>();
 const progressListeners = new Set<() => void>();
+type PlaybackProgressValue = string | number | boolean | null;
 
 function setControl(next: PlaybackControl) {
   control = next;
@@ -213,6 +214,13 @@ export function usePlaybackProgress() {
     () => progress,
     () => progress
   );
+}
+
+export function usePlaybackProgressValue<T extends PlaybackProgressValue>(
+  selector: (progress: PlaybackProgressEvent, playback: PlaybackSnapshot) => T
+) {
+  const getSnapshot = () => selector(progress, control.playback);
+  return useSyncExternalStore(subscribeProgress, getSnapshot, getSnapshot);
 }
 
 export function runPlaybackCommand(command: () => Promise<unknown>) {

@@ -14,21 +14,42 @@ use crate::{
     providers::media_fetch::FetchedMedia,
 };
 
-use super::cache::CachedAudio;
+use super::{cache::CachedAudio, effects::ReplayGainInfo};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct AudioInfo {
     pub format: String,
     pub codec: String,
     pub sample_rate_hz: u32,
     pub channels: u16,
     pub duration_ms: Option<u64>,
+    pub replay_gain: ReplayGainInfo,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct PcmChunk {
     pub samples: Vec<f32>,
     pub frames: usize,
+}
+
+pub trait AudioDecode: Send {
+    fn info(&self) -> &AudioInfo;
+    fn seek(&mut self, position_ms: u64) -> Result<(), AppError>;
+    fn next_chunk(&mut self) -> Result<Option<PcmChunk>, AppError>;
+}
+
+impl AudioDecode for AudioDecoder {
+    fn info(&self) -> &AudioInfo {
+        self.info()
+    }
+
+    fn seek(&mut self, position_ms: u64) -> Result<(), AppError> {
+        self.seek(position_ms)
+    }
+
+    fn next_chunk(&mut self) -> Result<Option<PcmChunk>, AppError> {
+        self.next_chunk()
+    }
 }
 
 pub struct AudioDecoder {
@@ -63,7 +84,7 @@ impl AudioDecoder {
     ) -> Result<Self, AppError> {
         let file = File::open(path).map_err(|_| open_error(source))?;
         let stream = MediaSourceStream::new(Box::new(file), Default::default());
-        let format = symphonia::default::get_probe()
+        let mut format = symphonia::default::get_probe()
             .probe(
                 &Hint::new(),
                 stream,
@@ -71,6 +92,7 @@ impl AudioDecoder {
                 MetadataOptions::default(),
             )
             .map_err(|error| probe_error(source, error))?;
+        let replay_gain = replay_gain(&mut format);
         let track = format
             .default_track(TrackType::Audio)
             .ok_or_else(|| playback_error(source, "playback_audio_track_missing"))?;
@@ -126,6 +148,7 @@ impl AudioDecoder {
                 sample_rate_hz,
                 channels,
                 duration_ms,
+                replay_gain,
             },
             source,
             time_base,
@@ -222,6 +245,47 @@ impl AudioDecoder {
             return Ok(Some(PcmChunk { samples, frames }));
         }
     }
+}
+
+fn replay_gain(format: &mut Box<dyn FormatReader>) -> ReplayGainInfo {
+    let metadata = format.metadata();
+    let Some(revision) = metadata.current() else {
+        return ReplayGainInfo::default();
+    };
+    let mut result = ReplayGainInfo::default();
+    for tag in &revision.media.tags {
+        let key = tag.raw.key.to_ascii_uppercase();
+        let value = tag.raw.value.to_string();
+        if key.ends_with("REPLAYGAIN_TRACK_GAIN") {
+            result.track_gain_db = parse_gain(&value);
+        } else if key.ends_with("REPLAYGAIN_ALBUM_GAIN") {
+            result.album_gain_db = parse_gain(&value);
+        } else if key.ends_with("REPLAYGAIN_TRACK_PEAK") {
+            result.track_peak = parse_peak(&value);
+        } else if key.ends_with("REPLAYGAIN_ALBUM_PEAK") {
+            result.album_peak = parse_peak(&value);
+        }
+    }
+    result
+}
+
+fn parse_gain(value: &str) -> Option<f32> {
+    let value = value.trim().to_ascii_lowercase();
+    value
+        .strip_suffix("db")
+        .unwrap_or(&value)
+        .trim()
+        .parse::<f32>()
+        .ok()
+        .filter(|gain| gain.is_finite() && (-60.0..=24.0).contains(gain))
+}
+
+fn parse_peak(value: &str) -> Option<f32> {
+    value
+        .trim()
+        .parse::<f32>()
+        .ok()
+        .filter(|peak| peak.is_finite() && *peak > 0.0 && *peak <= 16.0)
 }
 
 fn open_error(source: MusicSource) -> AppError {
@@ -410,5 +474,14 @@ mod tests {
             AudioDecoder::open(fetched(&file, MusicSource::Netease)).expect("open WAV");
         assert_eq!(decoder.info().duration_ms, Some(0));
         assert!(decoder.next_chunk().expect("empty WAV EOF").is_none());
+    }
+
+    #[test]
+    fn parses_replay_gain_text_without_accepting_invalid_values() {
+        assert!((parse_gain("-6.02 dB").expect("gain") + 6.02).abs() < 0.000_1);
+        assert!(parse_gain("unknown").is_none());
+        assert!(parse_gain("100 dB").is_none());
+        assert!((parse_peak("0.9886").expect("peak") - 0.9886).abs() < 0.000_1);
+        assert!(parse_peak("-1").is_none());
     }
 }

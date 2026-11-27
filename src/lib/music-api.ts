@@ -5,6 +5,7 @@ import type {
   AlbumDetail,
   AppError,
   ArtistDetail,
+  AudioEffectSettings,
   CacheOverview,
   CacheStats,
   CoverImage,
@@ -16,6 +17,7 @@ import type {
   LocalPlaylist,
   LocalPlaylistDetail,
   LocalSessionStatus,
+  MvDetail,
   MusicSource,
   Page,
   PageRequest,
@@ -24,7 +26,11 @@ import type {
   PlaybackSnapshot,
   PlaybackSnapshotResponse,
   PlaylistDetail,
+  ProviderDescriptor,
   QualityLevel,
+  RadioDetail,
+  RecommendationFeed,
+  TrackComments,
   QueueItem,
   QueueSnapshot,
   SearchRequest,
@@ -142,6 +148,34 @@ export function getPlaylist(id: SourceId, page: PageRequest) {
 
 export function getLyrics(id: SourceTrackId) {
   return invoke<Lyrics>("get_lyrics", { id });
+}
+
+export function getAudioEffectSettings() {
+  return invoke<AudioEffectSettings>("get_audio_effect_settings");
+}
+
+export function setAudioEffectSettings(settings: AudioEffectSettings) {
+  return invoke<AudioEffectSettings>("set_audio_effect_settings", { settings });
+}
+
+export function getProviderDescriptors() {
+  return invoke<ProviderDescriptor[]>("get_provider_descriptors");
+}
+
+export function getTrackComments(id: SourceTrackId, page: PageRequest) {
+  return invoke<TrackComments>("get_track_comments", { id, page });
+}
+
+export function getTrackMv(trackId: SourceTrackId) {
+  return invoke<MvDetail>("get_track_mv", { trackId });
+}
+
+export function getRadio(id: SourceId, page: PageRequest) {
+  return invoke<RadioDetail>("get_radio", { id, page });
+}
+
+export function getRecommendations(source: MusicSource, page: PageRequest) {
+  return invoke<RecommendationFeed>("get_recommendations", { source, page });
 }
 
 export function getCover(source: MusicSource, url: string) {

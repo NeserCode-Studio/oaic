@@ -444,4 +444,14 @@ mod tests {
     fn hotkeys_reject_missing_keys() {
         assert!(parse_hotkey("Ctrl+Alt").is_err());
     }
+
+    #[cfg(windows)]
+    #[test]
+    fn hotkeys_validate_keys_without_registering_with_windows() {
+        let space = parse_hotkey("Win+Space").expect("Windows and Space");
+        assert_eq!(space.modifiers, MOD_WIN);
+        assert_eq!(space.vk, 0x20);
+        assert!(parse_hotkey("Ctrl+UnsupportedKey").is_err());
+        assert!(parse_hotkey("").is_err());
+    }
 }

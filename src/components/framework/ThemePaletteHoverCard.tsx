@@ -31,7 +31,7 @@ export default function ThemePaletteHoverCard() {
           type="button"
           className="titlebar-op focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
           aria-label={t("Titlebar.operations.theme.tooltip")}
-          onMouseUp={() => setThemeMode(theme === "dark" ? "light" : "dark")}
+          onClick={() => setThemeMode(theme === "dark" ? "light" : "dark")}
         >
           <ThemeModeIcon />
         </button>

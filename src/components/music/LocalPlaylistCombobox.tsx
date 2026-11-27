@@ -89,6 +89,7 @@ export function LocalPlaylistCombobox({
           variant="outline"
           role="combobox"
           aria-expanded={open}
+          aria-haspopup="listbox"
           aria-label={t("Music.localPlaylists.destination")}
           disabled={disabled}
           className="h-9 w-full min-w-0 justify-between gap-2 font-normal"

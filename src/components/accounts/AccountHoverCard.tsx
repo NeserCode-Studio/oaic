@@ -2,8 +2,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertCircle, LogIn, RefreshCw, Settings2 } from "lucide-react";
 
 import { ProviderLogo } from "@/components/music/ProviderLogo";
+import { CoverImage } from "@/components/music/CoverImage";
 import { Tooltip } from "@/components/framework/Tooltip";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -20,6 +21,7 @@ import {
   type LibrarySnapshot,
   type UserProfile,
 } from "@/shared/music";
+import { cn } from "@/lib/utils";
 
 function ProfileAvatar({
   profile,
@@ -28,12 +30,18 @@ function ProfileAvatar({
   profile: UserProfile | null;
   className?: string;
 }) {
+  if (profile?.avatarUrl) {
+    return (
+      <CoverImage
+        source="netease"
+        url={profile.avatarUrl}
+        kind="artist"
+        className={cn("rounded-full", className)}
+      />
+    );
+  }
   return (
     <Avatar className={className}>
-      <AvatarImage
-        src={profile?.avatarUrl ?? undefined}
-        alt={profile?.nickname ?? ""}
-      />
       <AvatarFallback>
         <ProviderLogo source="netease" className="size-1/2" />
       </AvatarFallback>

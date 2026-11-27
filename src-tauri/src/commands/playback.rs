@@ -4,10 +4,10 @@ use serde::Serialize;
 
 use crate::{
     domain::model::{PlaybackMode, QualityLevel, QueueItem, QueueSnapshot, Track},
-    playback::{PlaybackEngine, PlaybackSnapshot},
+    playback::{AudioEffectSettings, PlaybackEngine, PlaybackSnapshot},
 };
 
-use super::{require_app_window, CommandResult};
+use super::{require_app_window, require_main_window, CommandResult};
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -181,6 +181,25 @@ pub fn set_playback_volume(
 ) -> CommandResult<f32> {
     require_app_window(&window)?;
     engine.set_volume(volume)
+}
+
+#[tauri::command]
+pub fn get_audio_effect_settings(
+    window: tauri::WebviewWindow,
+    engine: tauri::State<'_, Arc<PlaybackEngine>>,
+) -> CommandResult<AudioEffectSettings> {
+    require_main_window(&window)?;
+    Ok(engine.audio_effect_settings())
+}
+
+#[tauri::command]
+pub fn set_audio_effect_settings(
+    window: tauri::WebviewWindow,
+    engine: tauri::State<'_, Arc<PlaybackEngine>>,
+    settings: AudioEffectSettings,
+) -> CommandResult<AudioEffectSettings> {
+    require_main_window(&window)?;
+    engine.set_audio_effect_settings(settings)
 }
 
 #[cfg(test)]

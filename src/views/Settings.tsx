@@ -11,6 +11,7 @@ import {
 import NeteaseLoginSetting from "@/components/accounts/NeteaseLoginSetting";
 import LogSettings from "@/components/diagnostics/LogSettings";
 import DownloadDirectorySetting from "@/components/music/DownloadDirectorySetting";
+import AudioEffectSetting from "@/components/playback/AudioEffectSetting";
 import GlobalShortcutSetting from "@/components/system/GlobalShortcutSetting";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Input } from "@/components/ui/input";
@@ -91,6 +92,22 @@ const SETTING_INDEX: SettingIndexItem[] = [
     group: "general",
     labelKey: "Settings.items.global-shortcuts.title",
     keywords: ["global", "shortcut", "hotkey", "全局", "快捷键", "热键"],
+  },
+  {
+    id: "audio-effects",
+    group: "general",
+    labelKey: "Settings.groups.audio-effects.title",
+    keywords: [
+      "audio",
+      "equalizer",
+      "replaygain",
+      "gapless",
+      "fade",
+      "音频",
+      "均衡",
+      "无缝",
+      "淡入淡出",
+    ],
   },
   {
     id: "log-level",
@@ -275,6 +292,7 @@ export default function Settings({
                 onKeyDown={(e) => {
                   if (e.key === "Enter") recordSearch(query);
                 }}
+                aria-label={t("Settings.tabs.search")}
                 placeholder={t("Settings.search.placeholder")}
                 className="bg-muted/40 h-10 rounded-lg pl-9"
               />
@@ -291,10 +309,13 @@ export default function Settings({
                         recordSearch(query);
                         jumpTo(r.group);
                       }}
-                      className="group hover:border-border hover:bg-accent/50 hover:text-accent-foreground flex items-center gap-2 rounded-lg border border-transparent px-3 py-2 text-left text-sm transition-colors"
+                      title={t(r.labelKey)}
+                      className="group hover:border-border hover:bg-accent/50 hover:text-accent-foreground focus-visible:ring-ring flex min-w-0 items-center gap-2 rounded-lg border border-transparent px-3 py-2 text-left text-sm transition-colors focus-visible:ring-2 focus-visible:outline-none"
                     >
                       <Search className="icon-action" />
-                      <span className="truncate">{t(r.labelKey)}</span>
+                      <span className="min-w-0 flex-1 truncate">
+                        {t(r.labelKey)}
+                      </span>
                       <ChevronRight className="icon-sm text-muted-foreground/50 ml-auto shrink-0 transition-transform group-hover:translate-x-0.5" />
                     </button>
                   ))
@@ -320,7 +341,8 @@ export default function Settings({
                               key={s}
                               type="button"
                               onClick={() => setQuery(s)}
-                              className="border-border/60 bg-muted/60 hover:border-primary/40 hover:bg-accent hover:text-accent-foreground rounded-full border px-2.5 py-1 text-xs transition-colors"
+                              title={s}
+                              className="border-border/60 bg-muted/60 hover:border-primary/40 hover:bg-accent hover:text-accent-foreground focus-visible:ring-ring max-w-full truncate rounded-full border px-2.5 py-1 text-xs transition-colors focus-visible:ring-2 focus-visible:outline-none"
                             >
                               {s}
                             </button>
@@ -341,10 +363,13 @@ export default function Settings({
                               key={r.id}
                               type="button"
                               onClick={() => jumpTo(r.group)}
-                              className="group hover:bg-accent/50 hover:text-accent-foreground flex items-center gap-2 rounded-lg px-3 py-2 text-left text-sm transition-colors"
+                              title={r.label}
+                              className="group hover:bg-accent/50 hover:text-accent-foreground focus-visible:ring-ring flex min-w-0 items-center gap-2 rounded-lg px-3 py-2 text-left text-sm transition-colors focus-visible:ring-2 focus-visible:outline-none"
                             >
                               <CheckCircle2 className="icon-action" />
-                              <span className="truncate">{r.label}</span>
+                              <span className="min-w-0 flex-1 truncate">
+                                {r.label}
+                              </span>
                             </button>
                           ))}
                         </div>
@@ -496,6 +521,14 @@ export default function Settings({
                 recordChange(
                   "global-shortcuts",
                   "Settings.items.global-shortcuts.title"
+                )
+              }
+            />
+            <AudioEffectSetting
+              onChanged={() =>
+                recordChange(
+                  "audio-effects",
+                  "Settings.groups.audio-effects.title"
                 )
               }
             />

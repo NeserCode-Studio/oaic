@@ -115,6 +115,10 @@ function CloudPlaylists({
                   <button
                     key={playlist.id.nativeId}
                     type="button"
+                    title={playlist.name}
+                    aria-label={`${playlist.name} - ${
+                      playlist.ownerName ?? t(`Music.source.${source}`)
+                    }`}
                     className="hover:bg-accent/50 focus-visible:ring-ring flex h-20 min-w-0 items-center gap-3 border-b px-3 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
                     onClick={() =>
                       navigate(detailPath("playlist", playlist.id))
@@ -227,31 +231,35 @@ function LocalPlaylists({ revision }: { revision: number }) {
   return (
     <div className="grid gap-x-6 sm:grid-cols-2" role="list">
       {playlists.map((playlist) => (
-        <button
-          key={playlist.id}
-          type="button"
-          role="listitem"
-          className="hover:bg-accent/50 focus-visible:ring-ring flex h-20 min-w-0 items-center gap-3 border-b px-3 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
-          onClick={() => navigate(`/local-playlist/${playlist.id}`)}
-        >
-          <span className="bg-muted text-muted-foreground flex size-12 shrink-0 items-center justify-center rounded-md">
-            <ListMusic className="size-5" />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block truncate text-sm font-medium">
-              {playlist.name}
+        <div key={playlist.id} role="listitem" className="min-w-0">
+          <button
+            type="button"
+            title={playlist.name}
+            aria-label={`${playlist.name} - ${new Date(
+              playlist.updatedAtMs
+            ).toLocaleDateString()}`}
+            className="hover:bg-accent/50 focus-visible:ring-ring flex h-20 w-full min-w-0 items-center gap-3 border-b px-3 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
+            onClick={() => navigate(`/local-playlist/${playlist.id}`)}
+          >
+            <span className="bg-muted text-muted-foreground flex size-12 shrink-0 items-center justify-center rounded-md">
+              <ListMusic className="size-5" />
             </span>
-            <span className="text-muted-foreground mt-1 block truncate text-xs">
-              {new Date(playlist.updatedAtMs).toLocaleDateString()}
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-sm font-medium">
+                {playlist.name}
+              </span>
+              <span className="text-muted-foreground mt-1 block truncate text-xs">
+                {new Date(playlist.updatedAtMs).toLocaleDateString()}
+              </span>
             </span>
-          </span>
-          <Badge variant="secondary" className="shrink-0 text-[10px]">
-            {t("Music.search.trackCount").replace(
-              "{count}",
-              String(playlist.trackCount)
-            )}
-          </Badge>
-        </button>
+            <Badge variant="secondary" className="shrink-0 text-[10px]">
+              {t("Music.search.trackCount").replace(
+                "{count}",
+                String(playlist.trackCount)
+              )}
+            </Badge>
+          </button>
+        </div>
       ))}
     </div>
   );

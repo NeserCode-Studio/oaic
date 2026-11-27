@@ -1,3 +1,4 @@
+pub mod audio_effects;
 mod db;
 mod disk;
 pub mod downloads;
@@ -10,6 +11,7 @@ pub mod queue;
 mod shortcuts;
 mod transfer;
 
+pub use audio_effects::AudioEffectStore;
 pub use db::{Database, StorageError};
 pub use disk::{available_space, ensure_space};
 pub use downloads::DownloadStore;
