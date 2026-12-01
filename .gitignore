@@ -30,6 +30,7 @@ dist-ssr
 .agents/
 .agent/
 .omo/
+app-data/
 
 # TypeScript incremental build cache
 *.tsbuildinfo

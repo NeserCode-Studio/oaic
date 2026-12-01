@@ -32,6 +32,7 @@ const MIN_SPEED_LIMIT_BYTES_PER_SECOND: u64 = 1024 * 1024;
 const MAX_SPEED_LIMIT_BYTES_PER_SECOND: u64 = 100 * 1024 * 1024;
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 const RESOLUTION_TIMEOUT: Duration = Duration::from_secs(120);
+const PORTABLE_DOWNLOAD_DIRECTORY: &str = "$OAIC_APP_DATA/downloads";
 
 pub type DownloadEvent = VersionedEvent<DownloadJob>;
 type EventSink = Arc<dyn Fn(DownloadEvent) + Send + Sync>;
@@ -110,6 +111,7 @@ struct Attempt {
 
 pub struct DownloadManager {
     store: DownloadStore,
+    default_root: PathBuf,
     root: RwLock<PathBuf>,
     executor: Arc<dyn DownloadExecutor>,
     concurrency_limit: usize,
@@ -143,7 +145,14 @@ impl DownloadManager {
         executor: Arc<dyn DownloadExecutor>,
     ) -> Result<Arc<Self>, AppError> {
         let store = DownloadStore::new(database);
-        let root = store.saved_directory()?.unwrap_or(root);
+        let default_root = root;
+        let root = match store.saved_directory()? {
+            Some(directory) if directory == Path::new(PORTABLE_DOWNLOAD_DIRECTORY) => {
+                default_root.clone()
+            }
+            Some(directory) => directory,
+            None => default_root.clone(),
+        };
         let speed_limit = validate_speed_limit(store.saved_speed_limit()?.unwrap_or(0))?;
         if !root.is_absolute() {
             return Err(AppError::invalid_input(
@@ -167,6 +176,7 @@ impl DownloadManager {
         }
         Ok(Arc::new(Self {
             store,
+            default_root,
             root: RwLock::new(root),
             executor,
             concurrency_limit: concurrency_limit.max(1),
@@ -223,7 +233,12 @@ impl DownloadManager {
                 "the download location must be a directory",
             ));
         }
-        self.store.save_directory(&directory)?;
+        let stored_directory = if same_directory(&directory, &self.default_root) {
+            Path::new(PORTABLE_DOWNLOAD_DIRECTORY)
+        } else {
+            directory.as_path()
+        };
+        self.store.save_directory(stored_directory)?;
         *self.root.write().unwrap_or_else(|error| error.into_inner()) = directory;
         self.settings()
     }
@@ -683,6 +698,13 @@ fn invalid_transition() -> AppError {
     AppError::invalid_input("the download job does not allow this state transition")
 }
 
+fn same_directory(left: &Path, right: &Path) -> bool {
+    match (fs::canonicalize(left), fs::canonicalize(right)) {
+        (Ok(left), Ok(right)) => left == right,
+        _ => left == right,
+    }
+}
+
 fn validate_speed_limit(bytes_per_second: u64) -> Result<u64, AppError> {
     if bytes_per_second == 0
         || (MIN_SPEED_LIMIT_BYTES_PER_SECOND..=MAX_SPEED_LIMIT_BYTES_PER_SECOND)
@@ -1062,6 +1084,37 @@ mod tests {
         assert_eq!(
             restored.settings().expect("restored settings").directory,
             next.directory
+        );
+    }
+
+    #[test]
+    fn default_download_directory_follows_a_relocated_portable_install() {
+        let first_root = TestDir::new("portable-first");
+        let second_root = TestDir::new("portable-second");
+        let database = Arc::new(Database::in_memory().expect("database"));
+        let manager = DownloadManager::with_executor(
+            Arc::clone(&database),
+            first_root.0.clone(),
+            1,
+            StubExecutor::new(),
+        )
+        .expect("first manager");
+
+        manager
+            .set_directory(first_root.0.clone())
+            .expect("save portable default");
+        assert_eq!(
+            manager.store.saved_directory().expect("saved directory"),
+            Some(PathBuf::from(PORTABLE_DOWNLOAD_DIRECTORY))
+        );
+        drop(manager);
+
+        let relocated =
+            DownloadManager::with_executor(database, second_root.0.clone(), 1, StubExecutor::new())
+                .expect("relocated manager");
+        assert_eq!(
+            relocated.settings().expect("relocated settings").directory,
+            second_root.0.to_string_lossy()
         );
     }
 

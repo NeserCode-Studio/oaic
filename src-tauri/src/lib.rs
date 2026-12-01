@@ -162,11 +162,9 @@ pub fn run() {
         .manage(Arc::<NeteaseQrController>::default())
         .setup(move |app| {
             let mut startup = system::performance::StartupProfiler::new();
-            let log_directory = if cfg!(debug_assertions) {
-                commands::project_root().join(".agent/logs")
-            } else {
-                app.path().app_data_dir()?.join("logs")
-            };
+            let portable_paths = system::paths::PortablePaths::resolve()?;
+            system::app_windows::create(app.handle(), &portable_paths)?;
+            let log_directory = portable_paths.log_directory();
             let runtime_logger = RuntimeLogger::new(log_directory)?;
             let _ = runtime_logger.info("app", "application started");
             system::performance::log_startup_stage(&runtime_logger, &mut startup, "runtime_logger");
@@ -179,21 +177,13 @@ pub fn run() {
                     format!("process app user model id could not be set: {error}"),
                 ));
             }
-            let cache_directory = if cfg!(debug_assertions) {
-                commands::project_root().join(".agent/cache")
-            } else {
-                app.path().app_data_dir()?.join("cache")
-            };
+            let cache_directory = portable_paths.cache_directory();
             let cache = Arc::new(FileCache::open(
                 cache_directory.clone(),
                 DEFAULT_CACHE_CAPACITY_BYTES,
             )?);
             system::performance::log_startup_stage(&runtime_logger, &mut startup, "file_cache");
-            let session_root = if cfg!(debug_assertions) {
-                commands::project_root().join(".agent/session-vault")
-            } else {
-                app.path().app_data_dir()?.join("session-vault")
-            };
+            let session_root = portable_paths.session_directory();
             let session_store = match AccountSessionStore::new(&session_root) {
                 Ok(store) => Some(store),
                 Err(error) => {
@@ -234,11 +224,7 @@ pub fn run() {
                 Arc::clone(&cache),
             )?);
             system::performance::log_startup_stage(&runtime_logger, &mut startup, "catalog");
-            let database_path = if cfg!(debug_assertions) {
-                commands::project_root().join(".agent/data/oaic.db")
-            } else {
-                app.path().app_data_dir()?.join("oaic.db")
-            };
+            let database_path = portable_paths.database_file();
             let database = Arc::new(Database::open(database_path).map_err(|error| {
                 let _ = runtime_logger.info("playback", "playback database could not be opened");
                 error.to_string()
@@ -370,11 +356,7 @@ pub fn run() {
                 let _ = event_app.emit(QUEUE_CHANGED_EVENT, event);
             }));
             system::performance::log_startup_stage(&runtime_logger, &mut startup, "event_sinks");
-            let download_root = if cfg!(debug_assertions) {
-                commands::project_root().join(".agent/downloads")
-            } else {
-                app.path().app_data_dir()?.join("downloads")
-            };
+            let download_root = portable_paths.download_directory();
             let downloads = DownloadManager::new(
                 Arc::clone(&media_service),
                 Arc::clone(&media_fetcher),

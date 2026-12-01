@@ -3,7 +3,9 @@ use std::sync::Arc;
 use crate::diagnostics::logging::{LogLevel, LogRecord, RuntimeLogger};
 
 pub mod app_identity;
+pub mod app_windows;
 pub mod hotkeys;
+pub mod paths;
 pub mod performance;
 pub mod smtc;
 

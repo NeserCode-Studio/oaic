@@ -73,7 +73,7 @@ pnpm tauri dev
 ### 构建
 
 ```bash
-pnpm tauri build     # 生成安装包
+pnpm tauri build     # 生成当前用户 NSIS 安装包
 pnpm build           # 仅构建前端
 ```
 
@@ -184,6 +184,11 @@ mount（React 挂载完成） → ready（应用就绪）
 - 全局状态用 React Context，value 统一经 `useMemo` 固定引用，避免无关状态引发全量重渲染
 - 轻量界面偏好（主题、语言、歌词样式、播放器显示等）持久化到 `localStorage`；账号、本地歌单、跨来源关联、播放队列和后端设置由 Rust 管理
 - 弹窗开关状态集中在根组件，通过 Context 下发
+- 配置、SQLite、缓存、日志、账号会话、诊断证据、WebView 存储和默认下载目录统一位于可执行文件旁的 `app-data/`
+
+应用从可执行文件位置解析 Rust 数据目录，并通过 `WebviewWindowBuilder::data_directory` 将主窗口与托盘窗口的 WebView 存储固定到安装目录下的 `app-data/webview/`。开发构建也遵循同一规则。安装包限定为当前用户 NSIS，避免数据目录落入不可写的系统安装位置。
+
+默认下载目录会随便携安装位置重新解析；用户手动选择的外部目录和已创建下载任务仍保留各自记录的绝对路径。从旧系统数据目录切换时不会自动复制账号会话、数据库或 WebView 存储，可通过设置导入导出迁移支持的偏好。DPAPI 会话仍绑定当前 Windows 用户，移动到其他用户或其他电脑后不能直接解密。
 
 ### 设置与迁移
 

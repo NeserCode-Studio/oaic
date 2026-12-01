@@ -3,10 +3,11 @@ use std::sync::Arc;
 
 use tauri::Manager;
 
-use super::{project_root, require_main_window, CommandResult};
+use super::{require_main_window, CommandResult};
 use crate::domain::{AppError, AppErrorKind, MusicSource};
 use crate::providers::netease::{self, NeteaseQrController, NeteaseQrStatus};
 use crate::security::session::{AccountSessionStore, LocalSessionStatus};
+use crate::system::paths::PortablePaths;
 
 #[tauri::command]
 pub async fn start_netease_qr_login(
@@ -101,22 +102,11 @@ pub fn logout_netease_account(
     netease::logout(controller.inner(), &store).map_err(storage_error)
 }
 
-fn netease_roots(app: &tauri::AppHandle) -> CommandResult<(AccountSessionStore, PathBuf)> {
-    let development_root = project_root().join(".agent");
-    let app_data = app.path().app_data_dir().map_err(|error| {
-        AppError::internal(format!("cannot resolve app data directory: {error}"))
-    })?;
-    let (session_root, evidence_root) = if cfg!(debug_assertions) {
-        (
-            development_root.join("session-vault"),
-            development_root.join("evidence/api"),
-        )
-    } else {
-        (
-            app_data.join("session-vault"),
-            app_data.join("evidence/api"),
-        )
-    };
+fn netease_roots(_app: &tauri::AppHandle) -> CommandResult<(AccountSessionStore, PathBuf)> {
+    let paths = PortablePaths::resolve()
+        .map_err(|error| AppError::internal(format!("cannot prepare app data: {error}")))?;
+    let session_root = paths.session_directory();
+    let evidence_root = paths.evidence_directory();
     let store =
         AccountSessionStore::new(session_root).map_err(|error| storage_error(error.to_string()))?;
     Ok((store, evidence_root))
