@@ -421,10 +421,36 @@ export const I18nTexts = {
 
     "Settings.tabs.search": "Search",
     "Settings.tabs.general": "General",
+    "Settings.tabs.appearance": "Appearance",
+    "Settings.tabs.playback": "Playback",
+    "Settings.tabs.downloads": "Downloads",
+    "Settings.tabs.system": "System",
+    "Settings.tabs.accounts": "Accounts",
     "Settings.tabs.diagnostics": "Diagnostics",
+    "Settings.tabs.data": "Data",
+    "Settings.navigation": "Settings categories",
+    "Settings.header.description":
+      "Appearance, playback, downloads, system, accounts, diagnostics, and data",
+    "Settings.loading": "Loading settings",
     "Settings.search.description":
       "Search all settings and review recent activity",
     "Settings.general.description": "Manage common application preferences",
+    "Settings.categories.general.description":
+      "Language and common app behavior",
+    "Settings.categories.appearance.description":
+      "Theme mode and accent colors",
+    "Settings.categories.playback.description":
+      "Audio processing, lyrics, and player visuals",
+    "Settings.categories.downloads.description":
+      "Download location, free space, and speed limits",
+    "Settings.categories.system.description":
+      "Window behavior and system-wide shortcuts",
+    "Settings.categories.accounts.description":
+      "Manage music service account sessions",
+    "Settings.categories.diagnostics.description":
+      "Runtime log level and read-only log inspection",
+    "Settings.categories.data.description":
+      "Export or import application settings without account data",
     "Settings.search.placeholder": "Search settings...",
     "Settings.search.history": "Recent searches",
     "Settings.search.changed": "Recently changed",
@@ -463,6 +489,17 @@ export const I18nTexts = {
     "Settings.items.audio-effects.success": "Audio effects updated",
     "Settings.items.audio-effects.error": "Unable to update audio effects",
     "Settings.groups.appearance.title": "Appearance",
+    "Settings.groups.lyrics.title": "Lyrics",
+    "Settings.groups.lyrics.description":
+      "Typography and animation used by the full and in-app lyrics views",
+    "Settings.groups.player-display.title": "Player display",
+    "Settings.groups.player-display.description":
+      "Choose which optional visual elements appear in the player",
+    "Settings.groups.window.title": "Window",
+    "Settings.groups.window.description": "Control how the main window behaves",
+    "Settings.groups.settings-transfer.title": "Settings backup",
+    "Settings.groups.settings-transfer.description":
+      "Move supported preferences between this app's installations",
     "Settings.groups.logging.title": "Runtime logging",
     "Settings.items.log-level.title": "Log level",
     "Settings.items.log-level.description":
@@ -500,6 +537,30 @@ export const I18nTexts = {
     "Settings.items.theme.palette.ember": "Ember",
     "Settings.items.theme.palette.jade": "Jade",
     "Settings.items.theme.palette.aurora": "Aurora",
+    "Settings.items.always-on-top.title": "Keep window on top",
+    "Settings.items.always-on-top.description":
+      "Keep the main window above other application windows",
+    "Settings.items.lyrics-style.title": "Lyrics style",
+    "Settings.items.lyrics-style.description":
+      "Set alignment, font size, row spacing, and character animation",
+    "Settings.items.in-app-lyrics.title": "In-app lyrics",
+    "Settings.items.in-app-lyrics.description":
+      "Show the current lyric line over the content area",
+    "Settings.items.player-spectrum.title": "Player spectrum",
+    "Settings.items.player-spectrum.description":
+      "Show the animated spectrum behind the player bar",
+    "Settings.items.settings-transfer.title": "Export or import settings",
+    "Settings.items.settings-transfer.description":
+      "Creates a versioned JSON file containing supported preferences and backend settings.",
+    "Settings.items.settings-transfer.excluded":
+      "Account sessions, cookies, tokens, caches, queues, playlists, and play history are never included.",
+    "Settings.items.settings-transfer.export": "Export",
+    "Settings.items.settings-transfer.import": "Import",
+    "Settings.items.settings-transfer.exported": "Settings exported",
+    "Settings.items.settings-transfer.imported":
+      "Settings imported; reloading to apply them",
+    "Settings.items.settings-transfer.failed":
+      "Unable to export or import settings",
 
     "Settings.items.netease-login.title": "Netease Music",
     "Settings.items.download-directory.title": "Download folder",
@@ -601,12 +662,12 @@ export const I18nTexts = {
     "Tray.menu.quit": "Quit",
 
     "About.title": "About {name}",
-    "About.tagline": "A Tauri + React application template",
+    "About.tagline": "A Windows music client for Netease Music and QQ Music",
     "About.version": "Version",
-    "About.frontend": "Frontend",
+    "About.frontend": "Build framework",
     "About.identifier": "Identifier",
-    "About.website": "Website",
-    "About.copyright": "Released under the MIT License",
+    "About.website": "Tauri website",
+    "About.copyright": "Copyright (c) 2026 NCS. Released under the MIT License",
     "About.fontNotice":
       "Uses HarmonyOS Sans fonts by Huawei; the font license is bundled.",
 
@@ -1023,9 +1084,29 @@ export const I18nTexts = {
 
     "Settings.tabs.search": "搜索",
     "Settings.tabs.general": "通用",
+    "Settings.tabs.appearance": "外观",
+    "Settings.tabs.playback": "播放",
+    "Settings.tabs.downloads": "下载",
+    "Settings.tabs.system": "系统",
+    "Settings.tabs.accounts": "账号",
     "Settings.tabs.diagnostics": "诊断",
+    "Settings.tabs.data": "数据",
+    "Settings.navigation": "设置分类",
+    "Settings.header.description":
+      "外观、播放、下载、系统、账号、诊断与数据设置",
+    "Settings.loading": "正在加载设置",
     "Settings.search.description": "搜索所有设置项，查看近期搜索与修改记录",
     "Settings.general.description": "管理应用的常用配置",
+    "Settings.categories.general.description": "语言与常用应用行为",
+    "Settings.categories.appearance.description": "主题模式与强调色",
+    "Settings.categories.playback.description":
+      "音频处理、歌词与播放器视觉元素",
+    "Settings.categories.downloads.description": "下载位置、可用空间与速度限制",
+    "Settings.categories.system.description": "窗口行为与系统级快捷键",
+    "Settings.categories.accounts.description": "管理音乐平台账号会话",
+    "Settings.categories.diagnostics.description": "运行日志级别与只读日志检查",
+    "Settings.categories.data.description":
+      "在不包含账号数据的前提下导出或导入应用设置",
     "Settings.search.placeholder": "搜索设置项...",
     "Settings.search.history": "近期搜索",
     "Settings.search.changed": "最近修改",
@@ -1063,6 +1144,17 @@ export const I18nTexts = {
     "Settings.items.audio-effects.success": "音频效果已更新",
     "Settings.items.audio-effects.error": "无法更新音频效果",
     "Settings.groups.appearance.title": "外观",
+    "Settings.groups.lyrics.title": "歌词",
+    "Settings.groups.lyrics.description":
+      "沉浸式歌词与应用内歌词共用的排版和动画设置",
+    "Settings.groups.player-display.title": "播放器显示",
+    "Settings.groups.player-display.description":
+      "选择播放器中可选视觉元素是否显示",
+    "Settings.groups.window.title": "窗口",
+    "Settings.groups.window.description": "控制主窗口的行为",
+    "Settings.groups.settings-transfer.title": "设置备份",
+    "Settings.groups.settings-transfer.description":
+      "在不同安装环境之间迁移受支持的应用设置",
     "Settings.groups.logging.title": "运行日志",
     "Settings.items.log-level.title": "日志级别",
     "Settings.items.log-level.description":
@@ -1097,6 +1189,27 @@ export const I18nTexts = {
     "Settings.items.theme.palette.ember": "暖红",
     "Settings.items.theme.palette.jade": "青绿",
     "Settings.items.theme.palette.aurora": "蓝紫",
+    "Settings.items.always-on-top.title": "窗口置顶",
+    "Settings.items.always-on-top.description":
+      "让主窗口保持在其他应用窗口之上",
+    "Settings.items.lyrics-style.title": "歌词样式",
+    "Settings.items.lyrics-style.description":
+      "设置对齐、字号、行距与当前字动画",
+    "Settings.items.in-app-lyrics.title": "应用内歌词",
+    "Settings.items.in-app-lyrics.description": "在内容区右上角显示当前歌词行",
+    "Settings.items.player-spectrum.title": "播放栏频谱",
+    "Settings.items.player-spectrum.description":
+      "在底部播放栏背后显示动态频谱",
+    "Settings.items.settings-transfer.title": "导出或导入设置",
+    "Settings.items.settings-transfer.description":
+      "生成包含受支持前端偏好与后端设置的版本化 JSON 文件。",
+    "Settings.items.settings-transfer.excluded":
+      "账号会话、Cookie、令牌、缓存、队列、歌单和播放历史均不会包含在文件中。",
+    "Settings.items.settings-transfer.export": "导出",
+    "Settings.items.settings-transfer.import": "导入",
+    "Settings.items.settings-transfer.exported": "设置已导出",
+    "Settings.items.settings-transfer.imported": "设置已导入，正在重载以应用",
+    "Settings.items.settings-transfer.failed": "无法导出或导入设置",
 
     "Settings.items.netease-login.title": "网易云音乐",
     "Settings.items.download-directory.title": "下载目录",
@@ -1190,12 +1303,12 @@ export const I18nTexts = {
     "Tray.menu.quit": "退出",
 
     "About.title": "关于 {name}",
-    "About.tagline": "Tauri + React 桌面应用模板",
+    "About.tagline": "聚合网易云音乐与 QQ 音乐的 Windows 桌面客户端",
     "About.version": "版本",
-    "About.frontend": "前端运行时",
+    "About.frontend": "构建框架",
     "About.identifier": "应用标识",
-    "About.website": "项目主页",
-    "About.copyright": "基于 MIT 协议发布",
+    "About.website": "Tauri 官网",
+    "About.copyright": "Copyright (c) 2026 NCS，基于 MIT 协议发布",
     "About.fontNotice":
       "界面使用华为 HarmonyOS Sans 字体，字体许可证随应用附带",
 

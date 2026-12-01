@@ -86,7 +86,7 @@ export function LibraryError({
         <Button
           variant="outline"
           size="sm"
-          onClick={() => openSettings("general")}
+          onClick={() => openSettings("accounts")}
         >
           <LogIn />
           {t("Music.library.signIn")}

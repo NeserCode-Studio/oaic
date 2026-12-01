@@ -5,7 +5,7 @@ use std::{
     sync::Arc,
 };
 
-use app_template_lib::{
+use oaic_lib::{
     diagnostics::logging::RuntimeLogger,
     domain::{
         model::{AlbumSummary, ArtistSummary, Availability, Track},

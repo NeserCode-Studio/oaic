@@ -48,7 +48,7 @@ export function TrackAccessNotice({
           type="button"
           variant="outline"
           size="sm"
-          onClick={() => openSettings("general")}
+          onClick={() => openSettings("accounts")}
         >
           <LogIn />
           {t("Music.account.signIn")}
@@ -104,7 +104,7 @@ export function PlaybackErrorNotice({
           type="button"
           variant="outline"
           size="sm"
-          onClick={() => openSettings("general")}
+          onClick={() => openSettings("accounts")}
         >
           <LogIn />
           {t("Music.account.signIn")}

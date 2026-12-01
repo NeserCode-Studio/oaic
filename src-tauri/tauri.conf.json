@@ -1,8 +1,9 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "app-template",
-  "version": "0.1.0",
-  "identifier": "com.app-template.app",
+  "productName": "oaic",
+  "mainBinaryName": "oaic",
+  "version": "0.2.0",
+  "identifier": "io.ncs.oaic",
   "build": {
     "beforeDevCommand": "pnpm dev",
     "devUrl": "http://localhost:8888",
@@ -13,7 +14,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "app-template",
+        "title": "oaic",
         "width": 800,
         "height": 600,
         "minWidth": 800,
@@ -47,6 +48,13 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "publisher": "NCS",
+    "category": "Music",
+    "shortDescription": "聚合网易云音乐与 QQ 音乐的 Windows 桌面客户端",
+    "longDescription": "oaic 是一款聚合网易云音乐与 QQ 音乐的自用 Windows 桌面客户端，提供搜索、播放、个人音乐库、下载、歌词和系统媒体控制。",
+    "copyright": "Copyright (c) 2026 NCS",
+    "license": "MIT",
+    "licenseFile": "../LICENSE",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

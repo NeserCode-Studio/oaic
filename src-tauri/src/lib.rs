@@ -420,7 +420,7 @@ pub fn run() {
                 || {
                     TrayIconBuilder::new()
                         .icon(icon)
-                        .tooltip("App Template")
+                        .tooltip("oaic")
                         .on_tray_icon_event(|tray, event| {
                             let (rx, ry, rw, is_right) = match event {
                                 TrayIconEvent::Click {
@@ -486,10 +486,12 @@ pub fn run() {
             commands::download::clear_finished_downloads,
             commands::download::get_download_settings,
             commands::download::choose_download_directory,
+            commands::download::set_download_directory,
             commands::download::set_download_speed_limit,
             commands::download::open_download_directory,
             commands::download::open_download_location,
             commands::download::start_download,
+            commands::settings::export_settings_json,
             commands::download::pause_download,
             commands::download::resume_download,
             commands::download::retry_download,

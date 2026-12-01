@@ -654,6 +654,7 @@ export function InAppLyrics({ className }: { className?: string }) {
     "lyrics-style-v1",
     {
       defaultValue: DEFAULT_LYRIC_STYLE_SETTINGS,
+      listenStorageChange: true,
     }
   );
   const trackId =
@@ -868,6 +869,7 @@ export function LyricsView({
   const [storedStyleSettings, setStoredStyleSettings] =
     useLocalStorageState<LyricStyleSettings>("lyrics-style-v1", {
       defaultValue: DEFAULT_LYRIC_STYLE_SETTINGS,
+      listenStorageChange: true,
     });
   const key = trackKey(trackId);
   const [revision, setRevision] = useState(0);

@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 
 use crate::{
     domain::model::{DownloadJob, DownloadSettings, QualityLevel, Track},
@@ -23,6 +23,26 @@ pub fn choose_download_directory(
 ) -> CommandResult<DownloadSettings> {
     require_main_window(&window)?;
     downloads.choose_directory()
+}
+
+#[tauri::command]
+pub fn set_download_directory(
+    window: tauri::WebviewWindow,
+    downloads: tauri::State<'_, Arc<DownloadManager>>,
+    directory: String,
+) -> CommandResult<DownloadSettings> {
+    require_main_window(&window)?;
+    downloads.set_directory(existing_download_directory(directory)?)
+}
+
+fn existing_download_directory(directory: String) -> CommandResult<PathBuf> {
+    let path = PathBuf::from(directory);
+    if !path.is_absolute() || !path.is_dir() {
+        return Err(crate::domain::AppError::invalid_input(
+            "the imported download directory must already exist",
+        ));
+    }
+    Ok(path)
 }
 
 #[tauri::command]
@@ -121,4 +141,37 @@ pub fn cancel_download(
 ) -> CommandResult<DownloadJob> {
     require_main_window(&window)?;
     downloads.cancel(id)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{fs, path::Path, process};
+
+    use super::*;
+
+    fn test_directory(name: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("project root")
+            .join(".agent/tmp/download-command-tests")
+            .join(format!("{name}-{}", process::id()))
+    }
+
+    #[test]
+    fn imported_download_directory_must_already_exist() {
+        let directory = test_directory("existing");
+        let _ = fs::remove_dir_all(&directory);
+        fs::create_dir_all(&directory).expect("create test directory");
+
+        let existing = existing_download_directory(directory.to_string_lossy().into_owned())
+            .expect("existing directory accepted");
+        assert_eq!(existing, directory);
+
+        let missing = test_directory("missing");
+        let error = existing_download_directory(missing.to_string_lossy().into_owned())
+            .expect_err("missing directory rejected");
+        assert_eq!(error.kind, crate::domain::AppErrorKind::InvalidInput);
+
+        let _ = fs::remove_dir_all(&directory);
+    }
 }

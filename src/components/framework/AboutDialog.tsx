@@ -6,6 +6,7 @@ import {
   getVersion,
 } from "@tauri-apps/api/app";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import OaicMark from "@/components/framework/OaicMark";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/composables";
 import { useNavigatorContext } from "@/contexts/navigator";
@@ -52,7 +53,7 @@ export default function AboutDialog({ open, onOpenChange }: AboutDialogProps) {
     };
   }, [open, meta]);
 
-  const appName = meta?.name ?? "App Template";
+  const appName = meta?.name ?? "oaic";
   const title = t("About.title").replace("{name}", appName);
 
   const rows: { label: string; value: string }[] = [
@@ -69,6 +70,7 @@ export default function AboutDialog({ open, onOpenChange }: AboutDialogProps) {
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
         <div className="flex flex-col items-center gap-1 pt-2 text-center">
+          <OaicMark className="text-foreground mb-2 size-14" />
           <DialogTitle className="text-lg">{title}</DialogTitle>
           <p className="text-muted-xs">{t("About.tagline")}</p>
         </div>

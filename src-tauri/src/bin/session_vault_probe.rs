@@ -5,7 +5,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use app_template_lib::security::session::AccountSessionStore;
+use oaic_lib::security::session::AccountSessionStore;
 
 fn main() {
     let arguments = env::args().skip(1).collect::<Vec<_>>();

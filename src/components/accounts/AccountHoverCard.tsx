@@ -241,7 +241,7 @@ export default function AccountHoverCard() {
             type="button"
             variant="outline"
             className="w-full"
-            onClick={() => openSettings("general")}
+            onClick={() => openSettings("accounts")}
           >
             {profile ? <Settings2 /> : <LogIn />}
             {t(profile ? "Music.account.settings" : "Music.account.signIn")}

@@ -5,7 +5,7 @@ use std::{
     process,
 };
 
-use app_template_lib::evidence::probe::{record_probe, ProbeInput};
+use oaic_lib::evidence::probe::{record_probe, ProbeInput};
 
 fn main() {
     let mut args = env::args().skip(1);

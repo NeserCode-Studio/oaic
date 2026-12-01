@@ -1,13 +1,14 @@
 [package]
-name = "app-template"
-version = "0.1.0"
-description = "A Tauri App"
-authors = ["nesercode"]
+name = "oaic"
+version = "0.2.0"
+description = "A Windows desktop client that aggregates Netease Cloud Music and QQ Music."
+authors = ["NCS"]
+license = "MIT"
 edition = "2021"
-default-run = "app-template"
+default-run = "oaic"
 
 [lib]
-name = "app_template_lib"
+name = "oaic_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

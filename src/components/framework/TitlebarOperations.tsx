@@ -55,6 +55,7 @@ export default function TitlebarOperations() {
     "app-always-on-top",
     {
       defaultValue: false,
+      listenStorageChange: true,
     }
   );
   const [maximized, setMaximized] = useState(false);

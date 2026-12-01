@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use app_template_lib::{
+use oaic_lib::{
     evidence::{
         recorder::{EvidenceRecorder, RawEvidence},
         store::EvidenceStore,

@@ -4,7 +4,7 @@ use std::{
     process,
 };
 
-use app_template_lib::{
+use oaic_lib::{
     diagnostics::{
         logging::{JsonLogger, LogLevel, LogQuery, LogRecord, RuntimeLogger},
         redaction,
@@ -40,7 +40,7 @@ fn recorded_store(root: &Path) -> EvidenceStore {
     write_capability_matrix(root);
     let evidence_root = root.join("evidence").join("api");
     let store = EvidenceStore::new(&evidence_root).expect("create evidence store");
-    let recorder = app_template_lib::evidence::recorder::EvidenceRecorder::new(store.clone());
+    let recorder = oaic_lib::evidence::recorder::EvidenceRecorder::new(store.clone());
     recorder
         .record(
             RawEvidence::new("netease", "search", "POST", "guest", "npm-4.34.1")

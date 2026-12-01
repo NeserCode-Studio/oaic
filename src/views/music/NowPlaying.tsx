@@ -150,62 +150,67 @@ export default function NowPlaying() {
             className="now-playing-layout"
             data-side-panel={sidePanelVisible ? "visible" : "hidden"}
           >
-            <section
-              id="now-playing-side-panel"
-              aria-hidden={!sidePanelVisible}
-              inert={!sidePanelVisible}
-              className="now-playing-side-panel hidden min-h-0 min-w-0 flex-col items-center justify-center gap-7 min-[1100px]:flex"
-            >
-              <Link
-                to={detailPath("track", track.id)}
-                title={track.title}
-                className="focus-visible:ring-ring w-full max-w-88 overflow-hidden rounded-2xl shadow-2xl transition-transform duration-300 hover:scale-[1.015] focus-visible:ring-2 focus-visible:outline-none"
+            <div className="now-playing-side-panel-frame hidden min-h-0 min-w-0 overflow-hidden min-[1100px]:block">
+              <section
+                id="now-playing-side-panel"
+                aria-hidden={!sidePanelVisible}
+                inert={!sidePanelVisible}
+                className="now-playing-side-panel flex h-full w-96 min-w-0 flex-col items-center justify-center gap-7"
               >
-                <CoverImage
-                  source={track.id.source}
-                  url={track.album?.coverUrl ?? null}
-                  kind="track"
-                  className="aspect-square w-full"
-                />
-              </Link>
+                <Link
+                  to={detailPath("track", track.id)}
+                  title={track.title}
+                  className="focus-visible:ring-ring w-full max-w-88 overflow-hidden rounded-2xl shadow-2xl transition-transform duration-300 hover:scale-[1.015] focus-visible:ring-2 focus-visible:outline-none"
+                >
+                  <CoverImage
+                    source={track.id.source}
+                    url={track.album?.coverUrl ?? null}
+                    kind="track"
+                    className="aspect-square w-full"
+                  />
+                </Link>
 
-              <div className="flex w-full max-w-88 flex-col items-center gap-2 text-center">
-                <h1 className="max-w-full text-2xl font-semibold break-words">
-                  {track.title}
-                </h1>
-                <p className="text-foreground/60 max-w-full truncate text-sm">
-                  {track.artists.map((artist, index) => (
-                    <span key={artist.id.nativeId}>
-                      {index > 0 ? ", " : null}
-                      <Link
-                        to={detailPath("artist", artist.id)}
-                        className="hover:text-foreground focus-visible:ring-ring rounded-sm hover:underline focus-visible:ring-2 focus-visible:outline-none"
-                      >
-                        {artist.name}
-                      </Link>
+                <div className="flex w-full max-w-88 flex-col items-center gap-2 text-center">
+                  <h1 className="max-w-full text-2xl font-semibold break-words">
+                    {track.title}
+                  </h1>
+                  <p className="text-foreground/60 max-w-full truncate text-sm">
+                    {track.artists.map((artist, index) => (
+                      <span key={artist.id.nativeId}>
+                        {index > 0 ? ", " : null}
+                        <Link
+                          to={detailPath("artist", artist.id)}
+                          className="hover:text-foreground focus-visible:ring-ring rounded-sm hover:underline focus-visible:ring-2 focus-visible:outline-none"
+                        >
+                          {artist.name}
+                        </Link>
+                      </span>
+                    ))}
+                    {track.album ? (
+                      <>
+                        <span aria-hidden="true"> / </span>
+                        <Link
+                          to={detailPath("album", track.album.id)}
+                          className="hover:text-foreground focus-visible:ring-ring rounded-sm hover:underline focus-visible:ring-2 focus-visible:outline-none"
+                        >
+                          {track.album.name}
+                        </Link>
+                      </>
+                    ) : null}
+                  </p>
+                  <div className="text-foreground/45 flex items-center gap-2 text-[11px]">
+                    <ProviderLogo
+                      source={track.id.source}
+                      className="size-3.5"
+                    />
+                    <span>{t(`Music.source.${track.id.source}`)}</span>
+                    <span className="tabular-nums">
+                      {formatDuration(track.durationMs)}
                     </span>
-                  ))}
-                  {track.album ? (
-                    <>
-                      <span aria-hidden="true"> / </span>
-                      <Link
-                        to={detailPath("album", track.album.id)}
-                        className="hover:text-foreground focus-visible:ring-ring rounded-sm hover:underline focus-visible:ring-2 focus-visible:outline-none"
-                      >
-                        {track.album.name}
-                      </Link>
-                    </>
-                  ) : null}
-                </p>
-                <div className="text-foreground/45 flex items-center gap-2 text-[11px]">
-                  <ProviderLogo source={track.id.source} className="size-3.5" />
-                  <span>{t(`Music.source.${track.id.source}`)}</span>
-                  <span className="tabular-nums">
-                    {formatDuration(track.durationMs)}
-                  </span>
+                  </div>
                 </div>
-              </div>
-            </section>
+              </section>
+            </div>
 
             <section className="flex min-h-0 min-w-0 flex-col">
               <LyricsView trackId={track.id} immersive />

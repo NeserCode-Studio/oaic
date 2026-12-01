@@ -1,0 +1,38 @@
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="1024"
+  height="1024"
+  viewBox="0 0 1024 1024"
+  role="img"
+  aria-labelledby="oaic-icon-title oaic-icon-desc"
+>
+  <title id="oaic-icon-title">oaic</title>
+  <desc id="oaic-icon-desc">
+    A transparent icon with a continuous reversed C that turns inward into a
+    music note.
+  </desc>
+
+  <ellipse
+    cx="470"
+    cy="620"
+    rx="88"
+    ry="58"
+    transform="rotate(-22 470 620)"
+    fill="#e85d42"
+  />
+
+  <path
+    d="M 310 736
+       C 432 834 626 838 740 738
+       C 866 628 886 432 774 314
+       C 670 204 500 190 382 276
+       C 338 307 310 344 294 382
+       C 368 420 432 466 486 520
+       C 520 553 540 584 540 616"
+    fill="none"
+    stroke="#e85d42"
+    stroke-width="104"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+</svg>

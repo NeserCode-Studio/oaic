@@ -79,6 +79,10 @@ export function chooseDownloadDirectory() {
   return invoke<DownloadSettings>("choose_download_directory");
 }
 
+export function setDownloadDirectory(directory: string) {
+  return invoke<DownloadSettings>("set_download_directory", { directory });
+}
+
 export function setDownloadSpeedLimit(bytesPerSecond: number) {
   return invoke<DownloadSettings>("set_download_speed_limit", {
     bytesPerSecond,

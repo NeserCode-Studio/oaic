@@ -1,6 +1,7 @@
 use std::{collections::BTreeSet, env, fs, io, path::Path, process, thread, time::Duration};
 
-use app_template_lib::{
+use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
+use oaic_lib::{
     evidence::{
         recorder::{EvidenceRecorder, RawEvidence},
         store::EvidenceStore,
@@ -11,7 +12,6 @@ use app_template_lib::{
     },
     security::session::AccountSessionStore,
 };
-use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 
 const REFERENCE_REVISION: &str = "next-d05420b+qr-login-reference";
 

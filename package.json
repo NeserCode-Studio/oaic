@@ -1,7 +1,10 @@
 {
-  "name": "app-template",
+  "name": "oaic",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
+  "description": "A Windows desktop client that aggregates Netease Cloud Music and QQ Music.",
+  "author": "NCS",
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "dev": "vite",

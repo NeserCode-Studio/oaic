@@ -16,14 +16,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import {
+  getRuntimeLogSettings,
+  setRuntimeLogLevel,
+} from "@/lib/diagnostics-api";
 import { getLogLevel, setLogLevel as setFrontendLogLevel } from "@/lib/logger";
-import type {
-  LogLevel,
-  LogPage,
-  LogQuery,
-  LogSettings as LogSettingsData,
-  RuntimeLogLevel,
-} from "@/shared";
+import type { LogLevel, LogPage, LogQuery, RuntimeLogLevel } from "@/shared";
 
 const LOG_LEVELS: LogLevel[] = ["debug", "info", "warn", "error"];
 const FILTER_LEVELS: RuntimeLogLevel[] = ["trace", ...LOG_LEVELS];
@@ -69,7 +67,7 @@ export default function LogSettings({
 
   useEffect(() => {
     let active = true;
-    void invoke<LogSettingsData>("get_log_settings")
+    void getRuntimeLogSettings()
       .then((settings) => {
         if (!active) return;
         setLevel(settings.level);
@@ -117,9 +115,7 @@ export default function LogSettings({
     setSaving(true);
     setFailed(false);
     try {
-      const settings = await invoke<LogSettingsData>("set_runtime_log_level", {
-        level: nextLevel,
-      });
+      const settings = await setRuntimeLogLevel(nextLevel);
       setLevel(settings.level);
       setFrontendLogLevel(settings.level);
       onLogLevelChange?.();

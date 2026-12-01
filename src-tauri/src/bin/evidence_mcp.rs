@@ -5,7 +5,7 @@ use std::{
     process,
 };
 
-use app_template_lib::{
+use oaic_lib::{
     evidence::store::EvidenceStore,
     mcp::{server::McpServer, tools::DEFAULT_MAX_OUTPUT_BYTES},
 };

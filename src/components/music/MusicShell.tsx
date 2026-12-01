@@ -22,6 +22,7 @@ import {
 
 import { useI18n } from "@/composables";
 import { CoverImage } from "@/components/music/CoverImage";
+import OaicMark from "@/components/framework/OaicMark";
 import { PlayerProgress } from "@/components/music/PlayerProgress";
 import { PlayerSpectrum } from "@/components/music/PlayerSpectrum";
 import { QueueList } from "@/components/music/QueueList";
@@ -78,9 +79,7 @@ function MusicNavigation() {
   return (
     <aside className="bg-sidebar text-sidebar-foreground flex w-44 shrink-0 flex-col border-r max-[700px]:w-16">
       <div className="flex h-16 items-center gap-2.5 px-5 max-[700px]:justify-center max-[700px]:px-0">
-        <span className="bg-primary text-primary-foreground flex size-8 shrink-0 items-center justify-center rounded-md">
-          <Music2 className="size-4" />
-        </span>
+        <OaicMark className="text-sidebar-foreground size-8 shrink-0" />
         <span className="text-lg font-semibold max-[700px]:hidden">oaic</span>
       </div>
       <nav
@@ -217,6 +216,7 @@ function PlayerBar({
   const [storedPlayerSpectrumVisible, setStoredPlayerSpectrumVisible] =
     useLocalStorageState<boolean>("player-spectrum-visible-v1", {
       defaultValue: true,
+      listenStorageChange: true,
     });
   const playerSpectrumVisible = storedPlayerSpectrumVisible !== false;
   const backgroundLocation =
@@ -413,6 +413,7 @@ export default function MusicShell({ children }: { children: ReactNode }) {
   const [storedInAppLyricsVisible, setStoredInAppLyricsVisible] =
     useLocalStorageState<boolean>("in-app-lyrics-visible-v1", {
       defaultValue: false,
+      listenStorageChange: true,
     });
   const backgroundLocation =
     (
