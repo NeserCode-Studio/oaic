@@ -2,7 +2,7 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "oaic",
   "mainBinaryName": "oaic",
-  "version": "0.2.0",
+  "version": "1.0.0",
   "identifier": "io.ncs.oaic",
   "build": {
     "beforeDevCommand": "pnpm dev",

@@ -1,6 +1,6 @@
 [package]
 name = "oaic"
-version = "0.2.0"
+version = "1.0.0"
 description = "A Windows desktop client that aggregates Netease Cloud Music and QQ Music."
 authors = ["NCS"]
 license = "MIT"
