@@ -134,6 +134,17 @@ pub fn add_track_to_queue(
 }
 
 #[tauri::command]
+pub fn add_tracks_to_queue(
+    window: tauri::WebviewWindow,
+    engine: tauri::State<'_, Arc<PlaybackEngine>>,
+    tracks: Vec<Track>,
+    index: Option<usize>,
+) -> CommandResult<Vec<QueueItem>> {
+    require_app_window(&window)?;
+    engine.insert_tracks(tracks, index)
+}
+
+#[tauri::command]
 pub fn remove_queue_item(
     window: tauri::WebviewWindow,
     engine: tauri::State<'_, Arc<PlaybackEngine>>,

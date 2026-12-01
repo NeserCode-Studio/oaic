@@ -35,6 +35,10 @@ export function rowKey(row: SearchRow) {
   return `${row.kind}:${row.item.id.source}:${row.item.id.nativeId}`;
 }
 
+export function trackKey(track: Track) {
+  return `${track.id.source}:${track.id.nativeId}`;
+}
+
 export function detailPath(kind: SearchKind, id: SourceId) {
   return `/${kind}/${id.source}/${encodeURIComponent(id.nativeId)}`;
 }

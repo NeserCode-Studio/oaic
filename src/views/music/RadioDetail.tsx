@@ -60,7 +60,7 @@ export default function RadioDetail() {
     >
       {detail ? (
         <>
-          <section className="flex min-w-0 flex-wrap items-center gap-5 border-b pb-6">
+          <section className="flex min-w-0 flex-wrap items-center gap-5 pb-2">
             <CoverImage
               source={detail.station.id.source}
               url={detail.station.coverUrl}

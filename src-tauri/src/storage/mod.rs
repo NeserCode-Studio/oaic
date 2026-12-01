@@ -1,4 +1,5 @@
 pub mod audio_effects;
+pub mod collection_favorites;
 mod db;
 mod disk;
 pub mod downloads;
@@ -8,10 +9,12 @@ pub mod links;
 pub mod local_library;
 mod migrations;
 pub mod queue;
+pub mod recent_history;
 mod shortcuts;
 mod transfer;
 
 pub use audio_effects::AudioEffectStore;
+pub use collection_favorites::LocalCollectionFavoriteStore;
 pub use db::{Database, StorageError};
 pub use disk::{available_space, ensure_space};
 pub use downloads::DownloadStore;
@@ -20,5 +23,6 @@ pub use library::LibraryStore;
 pub use links::SourceTrackLinkStore;
 pub use local_library::LocalPlaylistStore;
 pub use queue::PlaybackQueueStore;
+pub use recent_history::RecentlyPlayedStore;
 pub use shortcuts::GlobalShortcutStore;
 pub use transfer::LibraryTransferStore;

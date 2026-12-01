@@ -512,6 +512,7 @@ mod tests {
             duration_ms: 1_000,
             qualities: Vec::new(),
             availability: Availability::Available,
+            introduction: None,
         }
     }
 

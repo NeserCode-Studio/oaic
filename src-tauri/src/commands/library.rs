@@ -2,12 +2,16 @@ use std::sync::Arc;
 
 use crate::{
     domain::{
-        model::{LibrarySnapshot, LocalPlaylist, PlayHistoryEntry, Track, UserProfile},
-        MusicSource, SourceTrackId,
+        model::{
+            LibrarySnapshot, LocalCollectionFavorite, LocalCollectionItem, LocalCollectionKind,
+            LocalPlaylist, PlayHistoryEntry, Track, UserProfile,
+        },
+        MusicSource, SourceId, SourceTrackId,
     },
     library::{LibraryService, LocalPlaylistDetail},
     playback::PlaybackEngine,
     providers::{Page, PageRequest, UserPlaylists},
+    storage::RecentlyPlayedStore,
 };
 
 use super::{require_main_window, CommandResult};
@@ -76,6 +80,16 @@ pub async fn get_play_history(
 ) -> CommandResult<LibrarySnapshot<Page<PlayHistoryEntry>>> {
     require_main_window(&window)?;
     service.history(source, page).await
+}
+
+#[tauri::command]
+pub fn list_recent_plays(
+    window: tauri::WebviewWindow,
+    store: tauri::State<'_, Arc<RecentlyPlayedStore>>,
+    limit: u32,
+) -> CommandResult<Vec<PlayHistoryEntry>> {
+    require_main_window(&window)?;
+    store.list(limit)
 }
 
 #[tauri::command]
@@ -185,4 +199,35 @@ pub async fn save_queue_to_local_playlist(
     service
         .save_queue_to_local_playlist(playlist_id, name, tracks)
         .await
+}
+
+#[tauri::command]
+pub async fn get_local_collection_favorite(
+    window: tauri::WebviewWindow,
+    service: tauri::State<'_, Arc<LibraryService>>,
+    kind: LocalCollectionKind,
+    id: SourceId,
+) -> CommandResult<bool> {
+    require_main_window(&window)?;
+    service.local_collection_favorite(kind, id).await
+}
+
+#[tauri::command]
+pub async fn set_local_collection_favorite(
+    window: tauri::WebviewWindow,
+    service: tauri::State<'_, Arc<LibraryService>>,
+    item: LocalCollectionItem,
+    favorite: bool,
+) -> CommandResult<bool> {
+    require_main_window(&window)?;
+    service.set_local_collection_favorite(item, favorite).await
+}
+
+#[tauri::command]
+pub async fn list_local_collection_favorites(
+    window: tauri::WebviewWindow,
+    service: tauri::State<'_, Arc<LibraryService>>,
+) -> CommandResult<Vec<LocalCollectionFavorite>> {
+    require_main_window(&window)?;
+    service.local_collection_favorites().await
 }

@@ -12,15 +12,16 @@ use crate::{
         media::{MediaResolutionRequest, ResolvedMedia},
         AlbumDetail, ArtistDetail, MusicProvider, Page, PageRequest, PlaylistDetail,
         ProviderCapabilities, ProviderCapability, ProviderFuture, SearchKind, SearchRequest,
-        SearchResults, UserPlaylists,
+        SearchResults, TrackComments, UserPlaylists,
     },
     security::session::AccountSessionStore,
 };
 
-use super::{crypto, mapper, BASE_URL, WEAPI_USER_AGENT};
+use super::{crypto, device, mapper, API_USER_AGENT, BASE_URL, WEAPI_USER_AGENT};
 
 const API_BASE_URL: &str = "https://interface.music.163.com";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+const INTRODUCTION_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 
 struct AccountContext {
@@ -36,6 +37,7 @@ pub struct NeteaseClient {
     web_base_url: String,
     session_store: Option<AccountSessionStore>,
     use_xeapi_media: bool,
+    device_identity: device::DeviceIdentity,
 }
 
 impl NeteaseClient {
@@ -98,6 +100,7 @@ impl NeteaseClient {
             web_base_url,
             session_store,
             use_xeapi_media,
+            device_identity: device::DeviceIdentity::generate(crate::providers::media::now_ms()),
         })
     }
 
@@ -145,6 +148,52 @@ impl NeteaseClient {
                 ("encSecKey", form.enc_sec_key.as_str()),
             ]);
         send(request).await
+    }
+
+    async fn post_eapi(&self, path: &str, mut payload: Value) -> Result<Value, AppError> {
+        let timestamp = crate::providers::media::now_ms();
+        let header = self
+            .device_identity
+            .eapi_header(timestamp, (timestamp % 1_000) as u16);
+        let cookie = super::eapi_cookie_header(&header)
+            .map_err(|_| transport_error(AppErrorKind::Internal, "netease_eapi_cookie_error"))?;
+        payload["e_r"] = Value::Bool(false);
+        payload["header"] = header;
+        let params = crypto::encrypt_eapi(path, &payload)
+            .map_err(|_| transport_error(AppErrorKind::Internal, "netease_crypto_error"))?;
+        let suffix = path
+            .strip_prefix("/api/")
+            .ok_or_else(|| AppError::internal("invalid Netease EAPI path"))?;
+        let request = self
+            .client
+            .post(format!("{}/eapi/{suffix}", self.api_base_url))
+            .timeout(INTRODUCTION_TIMEOUT)
+            .header(reqwest::header::USER_AGENT, API_USER_AGENT)
+            .header(reqwest::header::COOKIE, cookie)
+            .form(&[("params", params)]);
+        send(request).await
+    }
+
+    async fn track_introduction(&self, id: u64) -> Result<Option<String>, AppError> {
+        let ext_json = serde_json::to_string(&json!({
+            "states": {
+                "playingResource": {
+                    "current": id.to_string(),
+                    "scene": "songWiki"
+                }
+            }
+        }))
+        .map_err(|_| transport_error(AppErrorKind::Internal, "netease_wiki_ext_json"))?;
+        let body = self
+            .post_eapi(
+                "/api/link/page/parent/relation/construct/info",
+                json!({
+                    "extJson": ext_json,
+                    "positionCode": "songWikiMainPosition"
+                }),
+            )
+            .await?;
+        Ok(mapper::map_track_introduction(&body))
     }
 
     async fn post_account_weapi(
@@ -272,6 +321,7 @@ impl MusicProvider for NeteaseClient {
             ProviderCapability::PlaylistDetail,
             ProviderCapability::Lyrics,
             ProviderCapability::MediaResolution,
+            ProviderCapability::Comments,
             ProviderCapability::UserLibrary,
         ])
     }
@@ -309,7 +359,17 @@ impl MusicProvider for NeteaseClient {
             let body = self
                 .post_weapi("/api/v3/song/detail", track_detail_payload(&[id])?)
                 .await?;
-            mapper::map_track_detail(&body)
+            let mut track = mapper::map_track_detail(&body)?;
+            match self.track_introduction(id).await {
+                Ok(introduction) => track.introduction = introduction,
+                Err(error) => {
+                    tracing::debug!(
+                        code = %error.code,
+                        "Netease song wiki introduction is unavailable"
+                    );
+                }
+            }
+            Ok(track)
         })
     }
 
@@ -373,18 +433,40 @@ impl MusicProvider for NeteaseClient {
             let numeric_id = numeric_track_id(&id)?;
             let body = self
                 .post_api_query(
-                    "/api/song/lyric",
+                    "/api/song/lyric/v1",
                     json!({
                         "id": numeric_id,
-                        "tv": -1,
-                        "lv": -1,
-                        "rv": -1,
-                        "kv": -1,
-                        "_nmclfl": 1
+                        "cp": false,
+                        "tv": 0,
+                        "lv": 0,
+                        "rv": 0,
+                        "kv": 0,
+                        "yv": 0,
+                        "ytv": 0,
+                        "yrv": 0
                     }),
                 )
                 .await?;
             Ok(mapper::map_lyrics(&body, id))
+        })
+    }
+
+    fn comments(&self, id: SourceTrackId, page: PageRequest) -> ProviderFuture<'_, TrackComments> {
+        Box::pin(async move {
+            page.validate()?;
+            let numeric_id = numeric_track_id(&id)?;
+            let body = self
+                .post_weapi(
+                    &format!("/api/v1/resource/comments/R_SO_4_{numeric_id}"),
+                    json!({
+                        "rid": numeric_id,
+                        "limit": page.limit,
+                        "offset": page.offset(),
+                        "beforeTime": 0
+                    }),
+                )
+                .await?;
+            mapper::map_track_comments(&body, id, page)
         })
     }
 
@@ -746,6 +828,141 @@ mod tests {
         assert_eq!(form.get("type").map(String::as_str), Some("1"));
         assert_eq!(form.get("limit").map(String::as_str), Some("2"));
         assert_eq!(form.get("offset").map(String::as_str), Some("2"));
+    }
+
+    #[test]
+    fn lyric_requests_enable_word_level_tracks() {
+        let server = MockServer::start(MockResponse::json(
+            200,
+            json!({
+                "code": 200,
+                "lrc": { "lyric": "[00:01.00]Fallback" },
+                "yrc": { "lyric": "[1000,1000](0,200,0)你(200,300,0)好" }
+            }),
+        ));
+        let client = test_client(&server, Duration::from_secs(1));
+        let id = SourceTrackId::new(MusicSource::Netease, "123").expect("track ID");
+        let lyrics =
+            tauri::async_runtime::block_on(client.lyrics(id.clone())).expect("fetch lyrics");
+        assert_eq!(lyrics.track_id, id);
+        assert_eq!(lyrics.original[0].words.len(), 2);
+
+        let requests = server.requests();
+        assert_eq!(requests.len(), 1);
+        assert!(requests[0].target.starts_with("/api/song/lyric/v1?"));
+        let query = requests[0]
+            .target
+            .split_once('?')
+            .map(|(_, query)| query)
+            .unwrap_or_default();
+        let query: BTreeMap<String, String> =
+            serde_urlencoded::from_str(query).expect("lyric query");
+        assert_eq!(query.get("id").map(String::as_str), Some("123"));
+        assert_eq!(query.get("yv").map(String::as_str), Some("0"));
+        assert_eq!(query.get("ytv").map(String::as_str), Some("0"));
+        assert_eq!(query.get("yrv").map(String::as_str), Some("0"));
+    }
+
+    #[test]
+    fn comment_requests_use_the_song_comment_weapi_route() {
+        let server = MockServer::start(MockResponse::json(
+            200,
+            json!({
+                "code": 200,
+                "total": 1,
+                "more": false,
+                "comments": [{
+                    "commentId": 9001,
+                    "content": "Mock comment",
+                    "likedCount": 2,
+                    "user": { "nickname": "Listener" }
+                }]
+            }),
+        ));
+        let client = test_client(&server, Duration::from_secs(1));
+        let id = SourceTrackId::new(MusicSource::Netease, "123").expect("track ID");
+        let comments = tauri::async_runtime::block_on(
+            client.comments(id.clone(), PageRequest::new(2, 20).expect("page request")),
+        )
+        .expect("fetch comments");
+        assert_eq!(comments.track_id, id);
+        assert_eq!(comments.comments.page, 2);
+        assert_eq!(comments.comments.items[0].content, "Mock comment");
+
+        let requests = server.requests();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].method, "POST");
+        assert_eq!(requests[0].target, "/weapi/v1/resource/comments/R_SO_4_123");
+        let form: BTreeMap<String, String> =
+            serde_urlencoded::from_bytes(&requests[0].body).expect("comment form");
+        assert!(form.contains_key("params"));
+        assert!(form.contains_key("encSecKey"));
+    }
+
+    #[test]
+    fn track_detail_merges_the_song_wiki_introduction_from_eapi() {
+        let server = MockServer::start_sequence(vec![
+            MockResponse::json(
+                200,
+                json!({
+                    "code": 200,
+                    "songs": [{
+                        "id": 123,
+                        "name": "Mock track",
+                        "ar": [{ "id": 10, "name": "Artist" }],
+                        "al": {
+                            "id": 20,
+                            "name": "Album",
+                            "picUrl": "https://p1.music.126.net/cover.jpg"
+                        },
+                        "dt": 245000
+                    }]
+                }),
+            ),
+            MockResponse::json(
+                200,
+                json!({
+                    "code": 200,
+                    "data": {
+                        "blocks": [{
+                            "rnData": {
+                                "blocks": [{
+                                    "blockCode": "wikiSubBlockSongInfoVo",
+                                    "blockInfo": {
+                                        "desc": "这是一段来自歌曲百科的简介。"
+                                    }
+                                }]
+                            }
+                        }]
+                    }
+                }),
+            ),
+        ]);
+        let client = test_client(&server, Duration::from_secs(1));
+        let id = SourceTrackId::new(MusicSource::Netease, "123").expect("track ID");
+        let track = tauri::async_runtime::block_on(client.track(id)).expect("fetch track");
+
+        assert_eq!(
+            track.introduction.as_deref(),
+            Some("这是一段来自歌曲百科的简介。")
+        );
+        let requests = server.requests();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0].target, "/weapi/v3/song/detail");
+        assert_eq!(
+            requests[1].target,
+            "/eapi/link/page/parent/relation/construct/info"
+        );
+        assert_eq!(requests[1].method, "POST");
+        assert!(requests[1].headers.iter().any(|(name, value)| {
+            name.eq_ignore_ascii_case("cookie") && value.contains("deviceId=")
+        }));
+        assert!(requests[1].headers.iter().any(|(name, value)| {
+            name.eq_ignore_ascii_case("user-agent") && value == API_USER_AGENT
+        }));
+        let form: BTreeMap<String, String> =
+            serde_urlencoded::from_bytes(&requests[1].body).expect("song wiki form");
+        assert!(form.get("params").is_some_and(|params| !params.is_empty()));
     }
 
     #[test]

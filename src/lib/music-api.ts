@@ -14,6 +14,9 @@ import type {
   LibraryImportSummary,
   Lyrics,
   LibrarySnapshot,
+  LocalCollectionFavorite,
+  LocalCollectionItem,
+  LocalCollectionKind,
   LocalPlaylist,
   LocalPlaylistDetail,
   LocalSessionStatus,
@@ -223,6 +226,10 @@ export function getPlayHistory(source: MusicSource, page: PageRequest) {
   });
 }
 
+export function listRecentPlays(limit = 24) {
+  return invoke<PlayHistoryEntry[]>("list_recent_plays", { limit });
+}
+
 export function listLocalPlaylists() {
   return invoke<LocalPlaylist[]>("list_local_playlists");
 }
@@ -290,6 +297,27 @@ export function saveQueueToLocalPlaylist(
   });
 }
 
+export function getLocalCollectionFavorite(
+  kind: LocalCollectionKind,
+  id: SourceId
+) {
+  return invoke<boolean>("get_local_collection_favorite", { kind, id });
+}
+
+export function setLocalCollectionFavorite(
+  item: LocalCollectionItem,
+  favorite: boolean
+) {
+  return invoke<boolean>("set_local_collection_favorite", {
+    item,
+    favorite,
+  });
+}
+
+export function listLocalCollectionFavorites() {
+  return invoke<LocalCollectionFavorite[]>("list_local_collection_favorites");
+}
+
 export function getPlaybackSnapshot() {
   return invoke<PlaybackSnapshotResponse>("get_playback_snapshot");
 }
@@ -333,6 +361,13 @@ export function previousTrack(quality = "lossless") {
 export function addTrackToQueue(track: Track, index?: number) {
   return invoke<QueueItem>("add_track_to_queue", {
     track,
+    index: index ?? null,
+  });
+}
+
+export function addTracksToQueue(tracks: Track[], index?: number) {
+  return invoke<QueueItem[]>("add_tracks_to_queue", {
+    tracks,
     index: index ?? null,
   });
 }

@@ -17,7 +17,8 @@ import { LocalPlaylistNameDialog } from "@/components/music/LocalPlaylistDialogs
 import { CoverImage } from "@/components/music/CoverImage";
 import { ProviderLogo } from "@/components/music/ProviderLogo";
 import { TrackContextMenu } from "@/components/music/TrackContextMenu";
-import { detailPath, formatDuration } from "@/components/music/search-model";
+import { formatDuration } from "@/components/music/search-model";
+import { useTrackActivation } from "@/components/music/use-track-activation";
 import { SearchRowsSkeleton } from "@/components/music/VirtualSearchResults";
 import { LibraryPagination } from "@/components/music/UserLibraryControls";
 import { Tooltip } from "@/components/framework/Tooltip";
@@ -48,6 +49,51 @@ import type { AppError, LocalPlaylistDetail } from "@/shared/music";
 import { MusicEmptyState, MusicPage } from "./MusicPage";
 
 const PAGE_SIZE = 50;
+
+function LocalPlaylistTrackInfo({
+  track,
+}: {
+  track: LocalPlaylistDetail["tracks"]["items"][number];
+}) {
+  const { t } = useI18n();
+  const activation = useTrackActivation(track);
+  return (
+    <button
+      type="button"
+      data-track-context-menu-surface
+      title={track.title}
+      aria-label={`${track.title} - ${track.artists
+        .map((artist) => artist.name)
+        .join(", ")}`}
+      className="focus-visible:ring-ring flex min-w-0 flex-1 items-center gap-3 rounded-sm text-left focus-visible:ring-2 focus-visible:outline-none"
+      onClick={activation.onClick}
+      onDoubleClick={activation.onDoubleClick}
+    >
+      <CoverImage
+        source={track.id.source}
+        url={track.album?.coverUrl ?? null}
+        kind="track"
+        className="size-11 rounded-md"
+      />
+      <span className="min-w-0 flex-1">
+        <span className="flex min-w-0 items-center gap-2">
+          <span className="truncate text-sm font-medium">{track.title}</span>
+          {!["available", "unknown"].includes(track.availability) ? (
+            <Badge variant="outline" className="shrink-0 px-1.5 text-[10px]">
+              {t(`Music.availability.${track.availability}`)}
+            </Badge>
+          ) : null}
+        </span>
+        <span
+          className="text-muted-foreground mt-1 block truncate text-xs"
+          title={track.artists.map((artist) => artist.name).join(", ")}
+        >
+          {track.artists.map((artist) => artist.name).join(", ")}
+        </span>
+      </span>
+    </button>
+  );
+}
 
 export default function MusicLocalPlaylistDetail() {
   const { t } = useI18n();
@@ -186,7 +232,7 @@ export default function MusicLocalPlaylistDetail() {
       ) : null}
       {validId && loading && !data ? <SearchRowsSkeleton /> : null}
       {error ? (
-        <div className="flex min-h-48 flex-col items-center justify-center gap-3 border-y text-center">
+        <div className="bg-muted/20 flex min-h-48 flex-col items-center justify-center gap-3 rounded-lg text-center">
           <AlertCircle className="text-muted-foreground size-7" />
           <p className="text-muted-foreground text-sm">
             {t("Music.localPlaylists.failed")}
@@ -200,7 +246,7 @@ export default function MusicLocalPlaylistDetail() {
       ) : null}
       {data ? (
         <>
-          <section className="flex items-center gap-4 border-b pb-6">
+          <section className="bg-muted/20 flex items-center gap-4 rounded-lg p-4">
             <span className="bg-muted text-muted-foreground flex size-24 shrink-0 items-center justify-center rounded-md">
               <ListMusic className="size-8" />
             </span>
@@ -235,51 +281,9 @@ export default function MusicLocalPlaylistDetail() {
                       <div
                         key={`${track.id.source}:${track.id.nativeId}`}
                         role="listitem"
-                        className="group flex h-[72px] min-w-0 items-center gap-3 border-b px-3"
+                        className="group hover:bg-accent/45 my-1 flex h-[72px] min-w-0 items-center gap-3 rounded-md px-3 transition-colors"
                       >
-                        <CoverImage
-                          source={track.id.source}
-                          url={track.album?.coverUrl ?? null}
-                          kind="track"
-                          className="size-11 rounded-md"
-                        />
-                        <button
-                          type="button"
-                          title={track.title}
-                          aria-label={`${track.title} - ${track.artists
-                            .map((artist) => artist.name)
-                            .join(", ")}`}
-                          className="focus-visible:ring-ring min-w-0 flex-1 rounded-sm text-left focus-visible:ring-2 focus-visible:outline-none"
-                          onClick={() =>
-                            navigate(detailPath("track", track.id))
-                          }
-                        >
-                          <span className="flex min-w-0 items-center gap-2">
-                            <span className="truncate text-sm font-medium">
-                              {track.title}
-                            </span>
-                            {!["available", "unknown"].includes(
-                              track.availability
-                            ) ? (
-                              <Badge
-                                variant="outline"
-                                className="shrink-0 px-1.5 text-[10px]"
-                              >
-                                {t(`Music.availability.${track.availability}`)}
-                              </Badge>
-                            ) : null}
-                          </span>
-                          <span
-                            className="text-muted-foreground mt-1 block truncate text-xs"
-                            title={track.artists
-                              .map((artist) => artist.name)
-                              .join(", ")}
-                          >
-                            {track.artists
-                              .map((artist) => artist.name)
-                              .join(", ")}
-                          </span>
-                        </button>
+                        <LocalPlaylistTrackInfo track={track} />
                         <span className="text-muted-foreground hidden text-xs tabular-nums sm:inline">
                           {formatDuration(track.durationMs)}
                         </span>

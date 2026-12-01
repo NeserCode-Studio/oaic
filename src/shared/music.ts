@@ -68,6 +68,7 @@ export interface Track {
   durationMs: number;
   qualities: AudioQuality[];
   availability: Availability;
+  introduction: string | null;
 }
 
 export type AccountAccessState =
@@ -104,6 +105,23 @@ export interface Album {
   releaseDate: string | null;
   trackCount: number | null;
 }
+
+export type LocalCollectionKind = "album" | "artist";
+
+export type LocalCollectionItem =
+  { kind: "album"; album: Album } | { kind: "artist"; artist: Artist };
+
+export type LocalCollectionFavorite =
+  | {
+      kind: "album";
+      album: Album;
+      favoritedAtMs: number;
+    }
+  | {
+      kind: "artist";
+      artist: Artist;
+      favoritedAtMs: number;
+    };
 
 export type PlaylistKind = "public" | "owned" | "subscribed" | "local";
 
@@ -226,9 +244,30 @@ export interface LibrarySnapshot<T> {
   warning: AppError | null;
 }
 
+export interface LyricWord {
+  positionMs: number;
+  durationMs: number | null;
+  text: string;
+}
+
+export type LyricLinkKind = "artist";
+
+export interface LyricLink {
+  kind: LyricLinkKind;
+  id: SourceId;
+}
+
+export interface LyricSegment {
+  text: string;
+  link: LyricLink | null;
+}
+
 export interface LyricLine {
   positionMs: number | null;
+  durationMs: number | null;
   text: string;
+  words: LyricWord[];
+  segments: LyricSegment[];
 }
 
 export interface Lyrics {
@@ -449,6 +488,13 @@ export interface PlaybackProgressEvent {
   bufferedMs: number;
 }
 
+export interface PlaybackSpectrumEvent {
+  stateVersion: number;
+  bass: number;
+  mid: number;
+  treble: number;
+}
+
 export interface PlaybackSnapshot {
   version: number;
   stateVersion: number;
@@ -492,6 +538,7 @@ export interface AccountStatusEvent {
 export const MUSIC_EVENTS = {
   playbackState: "playback://state",
   playbackProgress: "playback://progress",
+  playbackSpectrum: "playback://spectrum",
   queueChanged: "queue://changed",
   providerStatus: "provider://status",
   accountStatus: "account://status",
@@ -500,4 +547,6 @@ export const MUSIC_EVENTS = {
 
 export const MUSIC_UI_EVENTS = {
   accountChanged: "oaic:account-changed",
+  recentPlayed: "oaic:recent-played",
+  collectionFavoritesChanged: "oaic:collection-favorites-changed",
 } as const;

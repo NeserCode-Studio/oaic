@@ -6,11 +6,11 @@ import {
   RefreshCw,
   Unlink,
 } from "lucide-react";
-import { Link } from "react-router";
 
 import { CoverImage } from "@/components/music/CoverImage";
 import { ProviderLogo } from "@/components/music/ProviderLogo";
-import { detailPath, formatDuration } from "@/components/music/search-model";
+import { formatDuration } from "@/components/music/search-model";
+import { useTrackActivation } from "@/components/music/use-track-activation";
 import { Tooltip } from "@/components/framework/Tooltip";
 import {
   AlertDialog,
@@ -100,6 +100,9 @@ function LinkedTrackRow({
   const [loading, setLoading] = useState(true);
   const idSource = id.source;
   const idNative = id.nativeId;
+  const activation = useTrackActivation(track, {
+    onBeforeNavigate: onNavigate,
+  });
 
   useEffect(() => {
     let active = true;
@@ -121,45 +124,49 @@ function LinkedTrackRow({
   }, [idNative, idSource]);
 
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-3 border-b py-3 last:border-b-0">
-      <CoverImage
-        source={id.source}
-        url={track?.album?.coverUrl ?? null}
-        kind="track"
-        className="size-10 rounded-sm"
-      />
-      <div className="min-w-0 flex-1 basis-40">
-        <div className="flex min-w-0 items-center gap-2">
-          <ProviderLogo source={id.source} className="size-3.5 shrink-0" />
-          {track ? (
-            <Link
-              to={detailPath("track", id)}
-              className="hover:text-primary min-w-0 truncate text-sm font-medium hover:underline"
-              onClick={onNavigate}
-            >
-              {track.title}
-            </Link>
-          ) : (
-            <span className="text-muted-foreground truncate text-sm">
-              {loading
-                ? t("Music.matches.loading")
-                : t("Music.matches.unavailable")}
-            </span>
-          )}
-        </div>
-        <div className="text-muted-foreground mt-1 flex items-center gap-2 text-xs">
-          <span className="truncate">
-            {track?.artists.map((artist) => artist.name).join(", ") ??
-              t(`Music.source.${id.source}`)}
+    <div className="bg-muted/20 my-1 flex min-w-0 flex-wrap items-center gap-3 rounded-lg p-3">
+      <button
+        type="button"
+        className="focus-visible:ring-ring flex min-w-0 flex-1 basis-40 items-start gap-3 rounded-sm text-left focus-visible:ring-2 focus-visible:outline-none"
+        disabled={!track}
+        onClick={activation.onClick}
+        onDoubleClick={activation.onDoubleClick}
+      >
+        <CoverImage
+          source={id.source}
+          url={track?.album?.coverUrl ?? null}
+          kind="track"
+          className="size-10 rounded-sm"
+        />
+        <span className="min-w-0 flex-1">
+          <span className="flex min-w-0 items-center gap-2">
+            <ProviderLogo source={id.source} className="size-3.5 shrink-0" />
+            {track ? (
+              <span className="min-w-0 truncate text-sm font-medium">
+                {track.title}
+              </span>
+            ) : (
+              <span className="text-muted-foreground truncate text-sm">
+                {loading
+                  ? t("Music.matches.loading")
+                  : t("Music.matches.unavailable")}
+              </span>
+            )}
           </span>
-          {track ? <span>{formatDuration(track.durationMs)}</span> : null}
-        </div>
-        {error ? (
-          <code className="text-muted-foreground text-[10px]">
-            {error.code}
-          </code>
-        ) : null}
-      </div>
+          <span className="text-muted-foreground mt-1 flex items-center gap-2 text-xs">
+            <span className="truncate">
+              {track?.artists.map((artist) => artist.name).join(", ") ??
+                t(`Music.source.${id.source}`)}
+            </span>
+            {track ? <span>{formatDuration(track.durationMs)}</span> : null}
+          </span>
+          {error ? (
+            <code className="text-muted-foreground text-[10px]">
+              {error.code}
+            </code>
+          ) : null}
+        </span>
+      </button>
       <Badge variant="secondary" className="shrink-0 tabular-nums">
         {Math.round(link.confidence * 100)}%
       </Badge>
@@ -176,6 +183,65 @@ function LinkedTrackRow({
           <Unlink />
         </Button>
       </Tooltip>
+    </div>
+  );
+}
+
+function CandidateRow({
+  candidate,
+  disabled,
+  onConfirm,
+}: {
+  candidate: TrackMatchCandidate;
+  disabled: boolean;
+  onConfirm: () => void;
+}) {
+  const { t } = useI18n();
+  const activation = useTrackActivation(candidate.track);
+  return (
+    <div className="bg-muted/20 my-1 flex min-w-0 flex-wrap items-center gap-3 rounded-lg p-3">
+      <button
+        type="button"
+        className="focus-visible:ring-ring flex min-w-0 flex-1 basis-40 items-start gap-3 rounded-sm text-left focus-visible:ring-2 focus-visible:outline-none"
+        onClick={activation.onClick}
+        onDoubleClick={activation.onDoubleClick}
+      >
+        <CoverImage
+          source={candidate.track.id.source}
+          url={candidate.track.album?.coverUrl ?? null}
+          kind="track"
+          className="size-10 rounded-sm"
+        />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-sm font-medium">
+            {candidate.track.title}
+          </span>
+          <span className="text-muted-foreground mt-1 block truncate text-xs">
+            {candidate.track.artists.map((artist) => artist.name).join(", ")}
+            {candidate.track.album ? ` / ${candidate.track.album.name}` : ""}
+          </span>
+        </span>
+      </button>
+      <div className="flex shrink-0 flex-col items-end gap-1">
+        <Badge variant={candidate.level === "high" ? "secondary" : "outline"}>
+          {t(`Music.matches.confidence.${candidate.level}`)}
+        </Badge>
+        <span className="text-muted-foreground text-[10px] tabular-nums">
+          {Math.round(candidate.confidence * 100)}% /{" "}
+          {formatDuration(candidate.track.durationMs)}
+        </span>
+      </div>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className="shrink-0"
+        disabled={disabled}
+        onClick={onConfirm}
+      >
+        <Link2 />
+        {t("Music.matches.confirm")}
+      </Button>
     </div>
   );
 }
@@ -314,7 +380,7 @@ export function SourceTrackLinksDialog({
           </DialogHeader>
           <div className="min-h-0 space-y-5 overflow-y-auto pr-1">
             <section aria-busy={linksLoading}>
-              <div className="flex items-center justify-between gap-3 border-b pb-2">
+              <div className="flex items-center justify-between gap-3 pb-2">
                 <h3 className="text-sm font-medium">
                   {t("Music.matches.linked")}
                 </h3>
@@ -366,7 +432,7 @@ export function SourceTrackLinksDialog({
             </section>
 
             <section aria-busy={searching}>
-              <h3 className="border-b pb-2 text-sm font-medium">
+              <h3 className="pb-2 text-sm font-medium">
                 {t("Music.matches.candidates")}
               </h3>
               {searchError ? (
@@ -390,54 +456,12 @@ export function SourceTrackLinksDialog({
                 </p>
               ) : null}
               {candidates.map((candidate) => (
-                <div
+                <CandidateRow
                   key={`${candidate.track.id.source}:${candidate.track.id.nativeId}`}
-                  className="flex min-w-0 flex-wrap items-center gap-3 border-b py-3 last:border-b-0"
-                >
-                  <CoverImage
-                    source={candidate.track.id.source}
-                    url={candidate.track.album?.coverUrl ?? null}
-                    kind="track"
-                    className="size-10 rounded-sm"
-                  />
-                  <div className="min-w-0 flex-1 basis-40">
-                    <p className="truncate text-sm font-medium">
-                      {candidate.track.title}
-                    </p>
-                    <p className="text-muted-foreground mt-1 truncate text-xs">
-                      {candidate.track.artists
-                        .map((artist) => artist.name)
-                        .join(", ")}
-                      {candidate.track.album
-                        ? ` · ${candidate.track.album.name}`
-                        : ""}
-                    </p>
-                  </div>
-                  <div className="flex shrink-0 flex-col items-end gap-1">
-                    <Badge
-                      variant={
-                        candidate.level === "high" ? "secondary" : "outline"
-                      }
-                    >
-                      {t(`Music.matches.confidence.${candidate.level}`)}
-                    </Badge>
-                    <span className="text-muted-foreground text-[10px] tabular-nums">
-                      {Math.round(candidate.confidence * 100)}% ·{" "}
-                      {formatDuration(candidate.track.durationMs)}
-                    </span>
-                  </div>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="shrink-0"
-                    disabled={mutating || linksLoading}
-                    onClick={() => setConfirming(candidate)}
-                  >
-                    <Link2 />
-                    {t("Music.matches.confirm")}
-                  </Button>
-                </div>
+                  candidate={candidate}
+                  disabled={mutating || linksLoading}
+                  onConfirm={() => setConfirming(candidate)}
+                />
               ))}
             </section>
           </div>

@@ -77,7 +77,7 @@ export function LibraryError({
       : t("Music.library.failed");
 
   return (
-    <div className="flex min-h-48 flex-col items-center justify-center gap-4 border-y px-6 py-10 text-center">
+    <div className="bg-muted/20 flex min-h-48 flex-col items-center justify-center gap-4 rounded-lg px-6 py-10 text-center">
       <AlertCircle className="text-muted-foreground size-7" />
       <p className="text-muted-foreground max-w-md text-sm break-words">
         {title}
@@ -113,7 +113,7 @@ export function LibrarySnapshotNotice({
   if (!stale) return null;
   const time = new Date(syncedAtMs).toLocaleString();
   return (
-    <div className="bg-muted/40 text-muted-foreground flex items-start gap-2 border-y px-3 py-2 text-xs">
+    <div className="bg-muted/40 text-muted-foreground flex items-start gap-2 rounded-lg px-3 py-2 text-xs">
       <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
       <span>{t("Music.library.stale").replace("{time}", time)}</span>
     </div>

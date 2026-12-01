@@ -13,9 +13,10 @@ use access::TrackAccessService;
 use diagnostics::logging::{LogLevel, LogRecord, RuntimeLogger};
 use domain::{
     events::{
-        DOWNLOAD_PROGRESS_EVENT, PLAYBACK_PROGRESS_EVENT, PLAYBACK_STATE_EVENT, QUEUE_CHANGED_EVENT,
+        PlaybackState, DOWNLOAD_PROGRESS_EVENT, PLAYBACK_PROGRESS_EVENT, PLAYBACK_SPECTRUM_EVENT,
+        PLAYBACK_STATE_EVENT, QUEUE_CHANGED_EVENT,
     },
-    AppError, AppErrorKind,
+    AppError, AppErrorKind, SourceTrackId,
 };
 use downloads::DownloadManager;
 use library::LibraryService;
@@ -24,7 +25,9 @@ use playback::PlaybackEngine;
 use providers::netease::NeteaseQrController;
 use providers::{media_fetch::MediaFetchService, CatalogService, MediaResolutionService};
 use security::session::AccountSessionStore;
-use storage::{Database, FileCache, GlobalShortcutStore, DEFAULT_CACHE_CAPACITY_BYTES};
+use storage::{
+    Database, FileCache, GlobalShortcutStore, RecentlyPlayedStore, DEFAULT_CACHE_CAPACITY_BYTES,
+};
 use system::{hotkeys::GlobalShortcutService, smtc::SmtcController};
 use tauri_plugin_opener::OpenerExt;
 
@@ -240,6 +243,7 @@ pub fn run() {
                 let _ = runtime_logger.info("playback", "playback database could not be opened");
                 error.to_string()
             })?);
+            let recent_plays = Arc::new(RecentlyPlayedStore::new(Arc::clone(&database)));
             system::performance::log_startup_stage(&runtime_logger, &mut startup, "database");
             let playback = Arc::new(PlaybackEngine::new(
                 Arc::clone(&media_service),
@@ -288,9 +292,11 @@ pub fn run() {
             let event_engine = Arc::downgrade(&playback);
             let event_smtc = smtc.clone();
             let event_logger = Arc::clone(&runtime_logger);
+            let event_history = Arc::clone(&recent_plays);
             let playback_timings = Arc::new(Mutex::new(
                 system::performance::PlaybackLatencyTracker::default(),
             ));
+            let last_recorded_play = Arc::new(Mutex::new(None::<(SourceTrackId, u64)>));
             playback.set_event_sink(Arc::new(move |event| {
                 let sample = playback_timings
                     .lock()
@@ -298,6 +304,44 @@ pub fn run() {
                     .observe(event.payload.state, Instant::now());
                 if let Some(sample) = sample {
                     system::performance::log_playback_latency(&event_logger, sample);
+                }
+                if event.payload.state == PlaybackState::Playing {
+                    if let (Some(engine), Some(track_id)) =
+                        (event_engine.upgrade(), event.payload.track.as_ref())
+                    {
+                        let play_key = (track_id.clone(), engine.snapshot().command_version);
+                        let should_record = {
+                            let mut previous = last_recorded_play
+                                .lock()
+                                .unwrap_or_else(|error| error.into_inner());
+                            if previous.as_ref() == Some(&play_key) {
+                                false
+                            } else {
+                                *previous = Some(play_key);
+                                true
+                            }
+                        };
+                        if should_record {
+                            let track =
+                                engine.queue_snapshot().items.into_iter().find_map(|item| {
+                                    (item.track.id.source == track_id.source
+                                        && item.track.id.native_id == track_id.native_id)
+                                        .then_some(item.track)
+                                });
+                            if let Some(track) = track {
+                                if let Err(error) = event_history.record(&track) {
+                                    let _ = event_logger.record(LogRecord::new(
+                                        LogLevel::Warn,
+                                        "playback.history",
+                                        format!(
+                                            "recent playback record could not be stored: {}",
+                                            error.code
+                                        ),
+                                    ));
+                                }
+                            }
+                        }
+                    }
                 }
                 let _ = event_app.emit(PLAYBACK_STATE_EVENT, event);
                 if let (Some(smtc), Some(engine)) = (&event_smtc, event_engine.upgrade()) {
@@ -316,6 +360,10 @@ pub fn run() {
                     let queue = engine.queue_snapshot();
                     let _ = smtc.update(&playback, &queue, false);
                 }
+            }));
+            let event_app = app.handle().clone();
+            playback.set_spectrum_sink(Arc::new(move |event| {
+                let _ = event_app.emit(PLAYBACK_SPECTRUM_EVENT, event);
             }));
             let event_app = app.handle().clone();
             playback.set_queue_event_sink(Arc::new(move |event| {
@@ -351,6 +399,7 @@ pub fn run() {
             app.manage(media_fetcher);
             app.manage(playback);
             app.manage(downloads);
+            app.manage(recent_plays);
             app.manage(Arc::new(LibraryService::new(
                 Arc::clone(&runtime_logger),
                 database,
@@ -462,6 +511,7 @@ pub fn run() {
             commands::library::get_user_playlists,
             commands::library::get_favorite_tracks,
             commands::library::get_play_history,
+            commands::library::list_recent_plays,
             commands::library::list_local_playlists,
             commands::library::create_local_playlist,
             commands::library::rename_local_playlist,
@@ -471,6 +521,9 @@ pub fn run() {
             commands::library::remove_local_playlist_track,
             commands::library::reorder_local_playlist_track,
             commands::library::save_queue_to_local_playlist,
+            commands::library::get_local_collection_favorite,
+            commands::library::set_local_collection_favorite,
+            commands::library::list_local_collection_favorites,
             commands::library::export_library_json,
             commands::library::import_library_json,
             commands::matching::find_track_matches,
@@ -488,6 +541,7 @@ pub fn run() {
             commands::playback::next_track,
             commands::playback::previous_track,
             commands::playback::add_track_to_queue,
+            commands::playback::add_tracks_to_queue,
             commands::playback::remove_queue_item,
             commands::playback::reorder_queue_item,
             commands::playback::clear_playback_queue,

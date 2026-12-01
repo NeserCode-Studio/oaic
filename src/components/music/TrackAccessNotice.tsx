@@ -22,22 +22,19 @@ export function TrackAccessNotice({
 }) {
   const { t } = useI18n();
   const { openSettings } = useSettingsDialog();
-  if (access.restriction === "none") return null;
+  if (access.restriction === "none" || access.restriction === "vip_required") {
+    return null;
+  }
   const loginRequired = ["login_required", "session_expired"].includes(
     access.restriction
   );
-  const destructive = access.restriction !== "vip_required";
 
   return (
     <div
-      className={`flex flex-wrap items-center gap-3 border-y px-3 py-3 text-sm ${
-        destructive ? "border-destructive/30 bg-destructive/5" : "bg-muted/30"
-      }`}
+      className="border-destructive/30 bg-destructive/5 flex flex-wrap items-center gap-3 rounded-lg border px-4 py-3 text-sm"
       role="status"
     >
-      <AlertCircle
-        className={`size-4 shrink-0 ${destructive ? "text-destructive" : "text-muted-foreground"}`}
-      />
+      <AlertCircle className="text-destructive size-4 shrink-0" />
       <div className="min-w-0 flex-1 basis-56">
         <p>{t(`Music.access.${access.restriction}`)}</p>
         {loginRequired && access.source === "qq" ? (
@@ -94,7 +91,7 @@ export function PlaybackErrorNotice({
 
   return (
     <div
-      className="border-destructive/30 bg-destructive/5 flex flex-wrap items-center gap-3 border-y px-3 py-3 text-sm"
+      className="bg-destructive/10 flex flex-wrap items-center gap-3 rounded-lg px-4 py-3 text-sm"
       role="alert"
     >
       <AlertCircle className="text-destructive size-4 shrink-0" />

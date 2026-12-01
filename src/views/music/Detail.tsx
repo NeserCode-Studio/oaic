@@ -2,13 +2,22 @@ import { useEffect, useState, type ReactNode } from "react";
 import {
   AlertCircle,
   ArrowLeft,
+  CheckCheck,
   ChevronLeft,
   ChevronRight,
+  Heart,
   Link2,
+  ListChecks,
+  ListEnd,
+  ListMusic,
   ListPlus,
+  ListStart,
+  ListX,
   LoaderCircle,
+  MoreHorizontal,
   Music2,
   Play,
+  RefreshCw,
 } from "lucide-react";
 import {
   Link,
@@ -19,7 +28,6 @@ import {
 } from "react-router";
 
 import { CoverImage } from "@/components/music/CoverImage";
-import { LyricsView } from "@/components/music/LyricsView";
 import { TrackCommentsView } from "@/components/music/TrackCommentsView";
 import { TrackMvView } from "@/components/music/TrackMvView";
 import { useProviderCapabilities } from "@/components/music/use-provider-capabilities";
@@ -31,28 +39,42 @@ import {
   TrackAccessNotice,
 } from "@/components/music/TrackAccessNotice";
 import { useTrackAccess } from "@/components/music/use-track-access";
-import { detailPath, formatDuration } from "@/components/music/search-model";
+import { detailPath, trackKey } from "@/components/music/search-model";
 import {
   SearchRowsSkeleton,
   VirtualSearchResults,
 } from "@/components/music/VirtualSearchResults";
+import type { TrackSelectionOptions } from "@/components/music/VirtualSearchResults";
 import { Tooltip } from "@/components/framework/Tooltip";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { useI18n } from "@/composables";
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { useI18n, useToast } from "@/composables";
+import {
+  addTracksToQueue,
   asAppError,
   getAlbum,
   getArtist,
+  getLocalCollectionFavorite,
   getPlaylist,
+  getQueueSnapshot,
   getTrack,
   playNow,
+  setLocalCollectionFavorite,
 } from "@/lib/music-api";
 import { runPlaybackCommand, usePlayback } from "@/lib/playback-store";
+import { MUSIC_UI_EVENTS } from "@/shared/music";
 import type {
   AlbumDetail,
   AppError,
   ArtistDetail,
+  LocalCollectionItem,
   MusicSource,
   Page,
   PlaylistDetail,
@@ -98,6 +120,51 @@ function rememberDetail(key: string, data: DetailData) {
   }
 }
 
+async function loadPlaylistCollection(id: SourceId): Promise<DetailData> {
+  let page = await getPlaylist(id, {
+    page: 1,
+    limit: DETAIL_PAGE_SIZE,
+  });
+  const firstPage = page;
+  const tracks = new Map<string, Track>();
+  for (const track of page.tracks.items) tracks.set(trackKey(track), track);
+
+  while (page.tracks.hasMore) {
+    const nextPageNumber = page.tracks.page + 1;
+    const next = await getPlaylist(id, {
+      page: nextPageNumber,
+      limit: DETAIL_PAGE_SIZE,
+    });
+    if (
+      next.tracks.items.length === 0 ||
+      next.tracks.page <= page.tracks.page
+    ) {
+      break;
+    }
+    for (const track of next.tracks.items) {
+      tracks.set(trackKey(track), track);
+    }
+    page = next;
+  }
+
+  return {
+    kind: "playlist",
+    detail: {
+      playlist: firstPage.playlist,
+      tracks: {
+        ...firstPage.tracks,
+        items: [...tracks.values()],
+        page: 1,
+        total:
+          firstPage.tracks.total ??
+          firstPage.playlist.trackCount ??
+          tracks.size,
+        hasMore: false,
+      },
+    },
+  };
+}
+
 function loadDetail(kind: SearchKind, id: SourceId, page: number) {
   const request = { page, limit: DETAIL_PAGE_SIZE };
   switch (kind) {
@@ -114,10 +181,7 @@ function loadDetail(kind: SearchKind, id: SourceId, page: number) {
         detail,
       }));
     case "playlist":
-      return getPlaylist(id, request).then((detail): DetailData => ({
-        kind,
-        detail,
-      }));
+      return loadPlaylistCollection(id);
   }
 }
 
@@ -202,7 +266,7 @@ function DetailError({
       : t("Music.detail.failed");
   return (
     <div
-      className="border-destructive/30 bg-destructive/5 flex items-center gap-3 border-y px-3 py-3 text-sm"
+      className="bg-destructive/10 flex items-center gap-3 rounded-lg px-4 py-3 text-sm"
       role="alert"
     >
       <AlertCircle className="text-destructive size-4 shrink-0" />
@@ -231,7 +295,7 @@ function DetailSummary({
   large?: boolean;
 }) {
   return (
-    <section className="flex min-w-0 flex-wrap items-start gap-5 border-b pb-6">
+    <section className="flex min-w-0 flex-wrap items-start gap-5 pb-2">
       <CoverImage
         source={id.source}
         url={url}
@@ -274,6 +338,16 @@ function TrackDetailView({ track }: { track: Track }) {
     playback.playback.track.nativeId === track.id.nativeId
       ? playbackError
       : null;
+  const lossless = track.qualities.some(
+    (quality) => quality.level === "lossless" || quality.level === "hi_res"
+  );
+  const hasQualityInfo = track.qualities.length > 0;
+  const vipLabel =
+    track.availability === "vip_only"
+      ? t("Music.availability.vip_only")
+      : track.availability === "unknown"
+        ? t("Music.detail.vipUnknown")
+        : t("Music.detail.nonVip");
   return (
     <>
       <DetailSummary
@@ -304,20 +378,20 @@ function TrackDetailView({ track }: { track: Track }) {
           </Link>
         ) : null}
         <div className="flex flex-wrap items-center gap-2">
-          <SourceBadge source={track.id.source} />
-          <Badge variant="outline">{formatDuration(track.durationMs)}</Badge>
-          <Badge variant="outline">
-            {t(`Music.availability.${track.availability}`)}
+          <Badge variant={lossless ? "secondary" : "outline"}>
+            {hasQualityInfo
+              ? lossless
+                ? t("Music.quality.lossless")
+                : t("Music.detail.lossy")
+              : t("Music.detail.losslessUnknown")}
           </Badge>
-          {track.qualities.map((quality, index) => (
-            <Badge
-              key={`${quality.level}-${quality.bitrateKbps}-${index}`}
-              variant="outline"
-            >
-              {t(`Music.quality.${quality.level}`)}
-              {quality.bitrateKbps ? ` ${quality.bitrateKbps}kbps` : ""}
-            </Badge>
-          ))}
+          <Badge
+            variant={
+              track.availability === "vip_only" ? "secondary" : "outline"
+            }
+          >
+            {vipLabel}
+          </Badge>
         </div>
         <div className="flex flex-wrap gap-2">
           <Button
@@ -370,13 +444,26 @@ function TrackDetailView({ track }: { track: Track }) {
         open={matchesOpen}
         onOpenChange={setMatchesOpen}
       />
+      <section className="min-w-0" aria-labelledby="track-introduction">
+        <h2
+          id="track-introduction"
+          className="text-base font-semibold tracking-normal"
+        >
+          {t("Music.detail.introduction")}
+        </h2>
+        <p className="text-muted-foreground mt-3 max-w-3xl text-sm leading-7 whitespace-pre-wrap">
+          {track.introduction ?? t("Music.detail.introductionEmpty")}
+        </p>
+      </section>
       {supports(track.id.source, "comments") ? (
-        <TrackCommentsView trackId={track.id} />
+        <TrackCommentsView
+          key={`${track.id.source}:${track.id.nativeId}`}
+          trackId={track.id}
+        />
       ) : null}
       {supports(track.id.source, "mv") ? (
         <TrackMvView trackId={track.id} />
       ) : null}
-      <LyricsView trackId={track.id} />
     </>
   );
 }
@@ -385,10 +472,14 @@ function TracksSection({
   tracks,
   loading,
   onPageChange,
+  actions,
+  selection,
 }: {
   tracks: Page<Track>;
   loading: boolean;
   onPageChange: (page: number) => void;
+  actions?: ReactNode;
+  selection?: TrackSelectionOptions;
 }) {
   const { t } = useI18n();
   return (
@@ -403,7 +494,8 @@ function TracksSection({
             )}
           </span>
         </h2>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {actions}
           <span className="text-muted-foreground text-xs tabular-nums">
             {t("Music.search.page").replace("{page}", String(tracks.page))}
           </span>
@@ -438,11 +530,469 @@ function TracksSection({
       {tracks.items.length > 0 ? (
         <VirtualSearchResults
           rows={tracks.items.map((item) => ({ kind: "track", item }))}
+          selection={selection}
         />
       ) : (
         <MusicEmptyState icon={Music2} title={t("Music.detail.noTracks")} />
       )}
     </section>
+  );
+}
+
+type QueuePlacement = "next" | "end";
+
+async function queuePlaylistTracks(tracks: Track[], placement: QueuePlacement) {
+  if (tracks.length === 0) return;
+  if (placement === "end") {
+    await addTracksToQueue(tracks);
+    return;
+  }
+
+  const snapshot = await getQueueSnapshot();
+  const start =
+    snapshot.currentIndex === null
+      ? snapshot.items.length
+      : snapshot.currentIndex + 1;
+  await addTracksToQueue(tracks, start);
+}
+
+async function playTrackCollection(tracks: Track[]) {
+  if (tracks.length === 0) return;
+  await playNow(tracks[0]);
+  if (tracks.length === 1) return;
+
+  const snapshot = await getQueueSnapshot();
+  const start =
+    snapshot.currentIndex === null
+      ? snapshot.items.length
+      : snapshot.currentIndex + 1;
+  await addTracksToQueue(tracks.slice(1), start);
+}
+
+async function loadCompleteCollectionTracks(
+  kind: "album" | "artist",
+  id: SourceId
+) {
+  const tracks = new Map<string, Track>();
+  let pageNumber = 1;
+
+  while (true) {
+    const detail =
+      kind === "album"
+        ? await getAlbum(id, { page: pageNumber, limit: DETAIL_PAGE_SIZE })
+        : await getArtist(id, { page: pageNumber, limit: DETAIL_PAGE_SIZE });
+    for (const track of detail.tracks.items) {
+      tracks.set(trackKey(track), track);
+    }
+    if (!detail.tracks.hasMore) break;
+    const nextPage = detail.tracks.page + 1;
+    if (nextPage <= pageNumber) break;
+    pageNumber = nextPage;
+  }
+
+  return [...tracks.values()];
+}
+
+function CollectionActions({ item }: { item: LocalCollectionItem }) {
+  const { t } = useI18n();
+  const toast = useToast({ duration: 2500 });
+  const [favorite, setFavorite] = useState(false);
+  const [favoriteLoading, setFavoriteLoading] = useState(true);
+  const [playingAll, setPlayingAll] = useState(false);
+  const kind = item.kind;
+  const id = item.kind === "album" ? item.album.id : item.artist.id;
+  const source = id.source;
+  const nativeId = id.nativeId;
+
+  useEffect(() => {
+    let active = true;
+    setFavorite(false);
+    setFavoriteLoading(true);
+    void getLocalCollectionFavorite(kind, { source, nativeId })
+      .then((value) => {
+        if (active) setFavorite(value);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (active) setFavoriteLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [kind, nativeId, source]);
+
+  const toggleFavorite = async () => {
+    if (favoriteLoading) return;
+    setFavoriteLoading(true);
+    try {
+      const next = await setLocalCollectionFavorite(item, !favorite);
+      setFavorite(next);
+      window.dispatchEvent(
+        new Event(MUSIC_UI_EVENTS.collectionFavoritesChanged)
+      );
+      toast.success(
+        next ? "Music.detail.favoriteAdded" : "Music.detail.favoriteRemoved"
+      );
+    } catch (reason) {
+      toast.error("Music.detail.actionFailed", {
+        description: asAppError(reason).code,
+      });
+    } finally {
+      setFavoriteLoading(false);
+    }
+  };
+
+  const playAll = async () => {
+    if (playingAll) return;
+    setPlayingAll(true);
+    try {
+      const tracks = await loadCompleteCollectionTracks(kind, id);
+      if (tracks.length === 0) {
+        toast.error("Music.detail.noTracks");
+        return;
+      }
+      await playTrackCollection(tracks);
+      toast.success("Music.detail.playAllStarted");
+    } catch (reason) {
+      toast.error("Music.detail.actionFailed", {
+        description: asAppError(reason).code,
+      });
+    } finally {
+      setPlayingAll(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-wrap gap-2">
+      <Button
+        type="button"
+        size="sm"
+        disabled={playingAll}
+        aria-busy={playingAll}
+        onClick={() => void playAll()}
+      >
+        {playingAll ? <LoaderCircle className="animate-spin" /> : <Play />}
+        {t("Music.detail.playAll")}
+      </Button>
+      <Button
+        type="button"
+        size="sm"
+        variant={favorite ? "secondary" : "outline"}
+        aria-pressed={favorite}
+        aria-busy={favoriteLoading}
+        disabled={favoriteLoading}
+        onClick={() => void toggleFavorite()}
+      >
+        {favoriteLoading ? (
+          <LoaderCircle className="animate-spin" />
+        ) : (
+          <Heart className={favorite ? "fill-current" : undefined} />
+        )}
+        {t(favorite ? "Music.detail.favorited" : "Music.detail.favorite")}
+      </Button>
+    </div>
+  );
+}
+
+function PlaylistTracksSection({
+  playlistId,
+  tracks,
+  loading,
+  onRefresh,
+}: {
+  playlistId: SourceId;
+  tracks: Page<Track>;
+  loading: boolean;
+  onRefresh: () => void;
+}) {
+  const { t } = useI18n();
+  const toast = useToast({ duration: 2500 });
+  const [page, setPage] = useState(1);
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selected, setSelected] = useState<Map<string, Track>>(() => new Map());
+  const [busy, setBusy] = useState(false);
+  const [playlistOpen, setPlaylistOpen] = useState(false);
+  const [saveTracks, setSaveTracks] = useState<Track[]>([]);
+  const selectedTracks = [...selected.values()];
+  const pageSize = tracks.limit > 0 ? tracks.limit : DETAIL_PAGE_SIZE;
+  const pageCount = Math.max(1, Math.ceil(tracks.items.length / pageSize));
+  const currentPage = Math.min(Math.max(1, page), pageCount);
+  const pageStart = (currentPage - 1) * pageSize;
+  const pageItems = tracks.items.slice(pageStart, pageStart + pageSize);
+  const currentPageTracks: Page<Track> = {
+    ...tracks,
+    items: pageItems,
+    page: currentPage,
+    hasMore: currentPage < pageCount,
+  };
+  const allCurrentSelected =
+    currentPageTracks.items.length > 0 &&
+    currentPageTracks.items.every((track) => selected.has(trackKey(track)));
+
+  useEffect(() => {
+    setSelectionMode(false);
+    setSelected(new Map());
+    setPage(1);
+  }, [playlistId.nativeId, playlistId.source]);
+
+  useEffect(() => {
+    setPage((current) => Math.min(current, pageCount));
+  }, [pageCount]);
+
+  const toggleTrack = (track: Track) => {
+    const key = trackKey(track);
+    setSelected((current) => {
+      const next = new Map(current);
+      if (next.has(key)) next.delete(key);
+      else next.set(key, track);
+      return next;
+    });
+  };
+
+  const toggleCurrentPage = () => {
+    setSelected((current) => {
+      const next = new Map(current);
+      for (const track of currentPageTracks.items) {
+        const key = trackKey(track);
+        if (allCurrentSelected) next.delete(key);
+        else next.set(key, track);
+      }
+      return next;
+    });
+  };
+
+  const invertCurrentPage = () => {
+    setSelected((current) => {
+      const next = new Map(current);
+      for (const track of currentPageTracks.items) {
+        const key = trackKey(track);
+        if (next.has(key)) next.delete(key);
+        else next.set(key, track);
+      }
+      return next;
+    });
+  };
+
+  const execute = async (
+    action: () => Promise<void>,
+    successMessage: string
+  ) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await action();
+      toast.success(successMessage);
+      setSelected(new Map());
+    } catch (reason) {
+      toast.error("Music.playlist.actionFailed", {
+        description: asAppError(reason).code,
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openSaveAll = () => {
+    setSaveTracks(tracks.items);
+    setPlaylistOpen(true);
+  };
+
+  const selectionOptions: TrackSelectionOptions = {
+    selectionMode,
+    selectedKeys: new Set(selected.keys()),
+    onToggleSelection: toggleTrack,
+  };
+  const headerActions = (
+    <>
+      <Button
+        type="button"
+        size="sm"
+        disabled={loading || busy || tracks.items.length === 0}
+        onClick={() =>
+          void execute(async () => {
+            await playTrackCollection(tracks.items);
+          }, "Music.playlist.started")
+        }
+      >
+        <Play />
+        {t("Music.playlist.play")}
+      </Button>
+      <Button
+        type="button"
+        size="sm"
+        variant={selectionMode ? "secondary" : "outline"}
+        aria-pressed={selectionMode}
+        disabled={loading || tracks.items.length === 0}
+        onClick={() => {
+          setSelectionMode((value) => !value);
+          setSelected(new Map());
+        }}
+      >
+        <ListChecks />
+        {t("Music.playlist.select")}
+      </Button>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            type="button"
+            size="icon"
+            variant="outline"
+            className="size-8"
+            aria-label={t("Music.playlist.more")}
+            title={t("Music.playlist.more")}
+            disabled={loading || busy}
+          >
+            <MoreHorizontal />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem
+            disabled={tracks.items.length === 0}
+            onSelect={() =>
+              void execute(async () => {
+                await queuePlaylistTracks(tracks.items, "next");
+              }, "Music.playlist.playNextQueued")
+            }
+          >
+            <ListStart />
+            {t("Music.playlist.playNext")}
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            disabled={tracks.items.length === 0}
+            onSelect={() =>
+              void execute(async () => {
+                await queuePlaylistTracks(tracks.items, "end");
+              }, "Music.playlist.queued")
+            }
+          >
+            <ListEnd />
+            {t("Music.playlist.addToQueue")}
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            disabled={tracks.items.length === 0}
+            onSelect={openSaveAll}
+          >
+            <ListMusic />
+            {t("Music.playlist.saveLocal")}
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onSelect={onRefresh}>
+            <RefreshCw />
+            {t("Music.library.refresh")}
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </>
+  );
+
+  return (
+    <div className="flex flex-col gap-3">
+      {selectionMode ? (
+        <div className="bg-muted/30 flex flex-wrap items-center gap-2 rounded-md px-3 py-2">
+          <span className="text-muted-foreground mr-1 text-xs tabular-nums">
+            {t("Music.playlist.selected").replace(
+              "{count}",
+              String(selected.size)
+            )}
+          </span>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={loading || currentPageTracks.items.length === 0}
+            onClick={toggleCurrentPage}
+          >
+            <CheckCheck />
+            {t(
+              allCurrentSelected
+                ? "Music.playlist.deselectPage"
+                : "Music.playlist.selectPage"
+            )}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={loading || currentPageTracks.items.length === 0}
+            onClick={invertCurrentPage}
+          >
+            <ListX />
+            {t("Music.playlist.invertPage")}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={selected.size === 0 || busy}
+            onClick={() =>
+              void execute(
+                () => queuePlaylistTracks(selectedTracks, "next"),
+                "Music.playlist.playNextQueued"
+              )
+            }
+          >
+            <ListStart />
+            {t("Music.playlist.addSelectedNext")}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={selected.size === 0 || busy}
+            onClick={() =>
+              void execute(
+                () => queuePlaylistTracks(selectedTracks, "end"),
+                "Music.playlist.queued"
+              )
+            }
+          >
+            <ListPlus />
+            {t("Music.playlist.addSelectedQueue")}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={selected.size === 0 || busy}
+            onClick={() => {
+              setSaveTracks(selectedTracks);
+              setPlaylistOpen(true);
+            }}
+          >
+            <ListMusic />
+            {t("Music.playlist.saveLocal")}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="ml-auto"
+            onClick={() => {
+              setSelectionMode(false);
+              setSelected(new Map());
+            }}
+          >
+            {t("Music.playlist.cancelSelection")}
+          </Button>
+        </div>
+      ) : null}
+      <TracksSection
+        tracks={currentPageTracks}
+        loading={loading}
+        onPageChange={setPage}
+        actions={headerActions}
+        selection={selectionOptions}
+      />
+      <SaveToLocalPlaylistDialog
+        open={playlistOpen}
+        onOpenChange={(open) => {
+          setPlaylistOpen(open);
+          if (!open) setSaveTracks([]);
+        }}
+        tracks={saveTracks}
+        onSaved={() => setSelected(new Map())}
+      />
+    </div>
   );
 }
 
@@ -458,7 +1008,8 @@ function DetailContent({
   onPageChange: (page: number) => void;
 }) {
   const { t } = useI18n();
-  const { data, error, loading, retry } = useDetail(kind, id, page);
+  const detailPage = kind === "playlist" ? 1 : page;
+  const { data, error, loading, retry } = useDetail(kind, id, detailPage);
   const title = data
     ? data.kind === "track"
       ? data.track.title
@@ -485,7 +1036,7 @@ function DetailContent({
       {error ? <DetailError error={error} kind={kind} onRetry={retry} /> : null}
       {!data && loading ? (
         <>
-          <div className="flex animate-pulse items-center gap-5 border-b pb-6">
+          <div className="flex animate-pulse items-center gap-5 pb-2">
             <div className="bg-muted size-28 rounded-md" />
             <div className="flex-1">
               <div className="bg-muted h-3.5 w-2/5 rounded" />
@@ -504,6 +1055,9 @@ function DetailContent({
             url={data.detail.artist.avatarUrl}
           >
             <SourceBadge source={data.detail.artist.id.source} />
+            <CollectionActions
+              item={{ kind: "artist", artist: data.detail.artist }}
+            />
             {data.detail.artist.biography ? (
               <p className="text-muted-foreground max-w-3xl text-sm leading-6 whitespace-pre-wrap">
                 {data.detail.artist.biography}
@@ -538,6 +1092,9 @@ function DetailContent({
                 </span>
               ) : null}
             </div>
+            <CollectionActions
+              item={{ kind: "album", album: data.detail.album }}
+            />
           </DetailSummary>
           <TracksSection
             tracks={data.detail.tracks}
@@ -568,10 +1125,11 @@ function DetailContent({
               ) : null}
             </div>
           </DetailSummary>
-          <TracksSection
+          <PlaylistTracksSection
+            playlistId={data.detail.playlist.id}
             tracks={data.detail.tracks}
             loading={loading}
-            onPageChange={onPageChange}
+            onRefresh={retry}
           />
         </>
       ) : null}

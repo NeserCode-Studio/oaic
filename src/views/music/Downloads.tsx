@@ -17,6 +17,7 @@ import {
 
 import { Tooltip } from "@/components/framework/Tooltip";
 import { ProviderLogo } from "@/components/music/ProviderLogo";
+import { useTrackActivation } from "@/components/music/use-track-activation";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -89,6 +90,7 @@ function DownloadJobRow({
   onAction: (id: number, command: () => Promise<unknown>) => void;
 }) {
   const { t } = useI18n();
+  const activation = useTrackActivation(job.track);
   const percentage =
     job.state === "completed"
       ? 100
@@ -100,52 +102,61 @@ function DownloadJobRow({
   const canCancel = ["queued", "downloading", "paused"].includes(job.state);
 
   return (
-    <div className="flex min-h-28 items-start gap-3 border-b px-3 py-3 last:border-b-0">
-      <ProviderLogo source={job.track.id.source} className="mt-1 size-4" />
-      <div className="min-w-0 flex-1">
-        <div className="flex min-w-0 items-center gap-2">
-          <p className="min-w-0 truncate text-sm font-medium">
-            {job.track.title}
-          </p>
-          <Badge
-            variant={job.state === "failed" ? "destructive" : "outline"}
-            className="shrink-0 px-1.5 text-[10px]"
-          >
-            {t(`Music.downloads.state.${job.state}`)}
-          </Badge>
-        </div>
-        <div className="text-muted-foreground mt-1 flex items-center gap-2 text-xs">
-          <span className="min-w-0 truncate">{artists || job.track.title}</span>
-          <span className="shrink-0">{t(`Music.quality.${quality}`)}</span>
-        </div>
-        <Progress
-          value={percentage}
-          className={cn(
-            "mt-2 h-1.5",
-            job.state === "downloading" && !job.totalBytes && "animate-pulse"
-          )}
-          aria-label={t(`Music.downloads.state.${job.state}`)}
-        />
-        <div className="text-muted-foreground mt-1.5 flex items-center justify-between gap-3 text-[11px] tabular-nums">
-          <span dir="ltr">
-            {formatBytes(job.downloadedBytes)} /{" "}
-            {job.totalBytes === null ? "?" : formatBytes(job.totalBytes)}
+    <div className="bg-muted/20 flex min-h-28 items-start gap-3 rounded-lg px-4 py-3">
+      <button
+        type="button"
+        className="focus-visible:ring-ring flex min-w-0 flex-1 items-start gap-3 rounded-sm text-left focus-visible:ring-2 focus-visible:outline-none"
+        onClick={activation.onClick}
+        onDoubleClick={activation.onDoubleClick}
+      >
+        <ProviderLogo source={job.track.id.source} className="mt-1 size-4" />
+        <span className="min-w-0 flex-1">
+          <span className="flex min-w-0 items-center gap-2">
+            <span className="min-w-0 truncate text-sm font-medium">
+              {job.track.title}
+            </span>
+            <Badge
+              variant={job.state === "failed" ? "destructive" : "outline"}
+              className="shrink-0 px-1.5 text-[10px]"
+            >
+              {t(`Music.downloads.state.${job.state}`)}
+            </Badge>
           </span>
-          <span>
-            {job.totalBytes === null && job.state !== "completed"
-              ? ""
-              : `${Math.round(percentage)}%`}
+          <span className="text-muted-foreground mt-1 flex items-center gap-2 text-xs">
+            <span className="min-w-0 truncate">
+              {artists || job.track.title}
+            </span>
+            <span className="shrink-0">{t(`Music.quality.${quality}`)}</span>
           </span>
-        </div>
-        {job.error ? (
-          <p
-            className="text-destructive mt-1 truncate text-xs"
-            title={job.error.message}
-          >
-            {job.error.code}
-          </p>
-        ) : null}
-      </div>
+          <Progress
+            value={percentage}
+            className={cn(
+              "mt-2 h-1.5",
+              job.state === "downloading" && !job.totalBytes && "animate-pulse"
+            )}
+            aria-label={t(`Music.downloads.state.${job.state}`)}
+          />
+          <span className="text-muted-foreground mt-1.5 flex items-center justify-between gap-3 text-[11px] tabular-nums">
+            <span dir="ltr">
+              {formatBytes(job.downloadedBytes)} /{" "}
+              {job.totalBytes === null ? "?" : formatBytes(job.totalBytes)}
+            </span>
+            <span>
+              {job.totalBytes === null && job.state !== "completed"
+                ? ""
+                : `${Math.round(percentage)}%`}
+            </span>
+          </span>
+          {job.error ? (
+            <span
+              className="text-destructive mt-1 block truncate text-xs"
+              title={job.error.message}
+            >
+              {job.error.code}
+            </span>
+          ) : null}
+        </span>
+      </button>
       <div className="flex shrink-0 items-center gap-0.5 max-[540px]:flex-col">
         {job.state === "queued" || job.state === "downloading" ? (
           <Tooltip content={t("Music.downloads.pause")}>
@@ -263,7 +274,7 @@ function DownloadJobList({
   return (
     <ScrollArea
       viewportRef={viewport}
-      className="h-[calc(100vh-20rem)] max-h-[42rem] min-h-64 rounded-md border"
+      className="bg-muted/10 h-[calc(100vh-20rem)] max-h-[42rem] min-h-64 rounded-md"
     >
       <div
         className="relative w-full"
@@ -279,7 +290,7 @@ function DownloadJobList({
               ref={virtualizer.measureElement}
               data-index={virtualRow.index}
               role="listitem"
-              className="absolute top-0 left-0 w-full"
+              className="absolute top-0 left-0 w-full px-2 py-1"
               style={{ transform: `translateY(${virtualRow.start}px)` }}
             >
               <DownloadJobRow
@@ -314,7 +325,7 @@ function CacheRow({
       : 0;
 
   return (
-    <div className="grid gap-4 border-b py-5 last:border-b-0 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
+    <div className="bg-muted/20 grid gap-4 rounded-lg p-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
       <div className="flex min-w-0 items-start gap-3">
         <Icon className="text-muted-foreground mt-0.5 size-5 shrink-0" />
         <div className="min-w-0 flex-1">
@@ -617,7 +628,7 @@ export default function MusicDownloads() {
         ) : null}
         <TabsContent value="downloads">
           {loading ? (
-            <div className="text-muted-foreground flex min-h-48 items-center justify-center gap-2 border-y text-sm">
+            <div className="bg-muted/20 text-muted-foreground flex min-h-48 items-center justify-center gap-2 rounded-lg text-sm">
               <Loader2 className="size-4 animate-spin" />
               {t("Music.downloads.tabs.downloads")}
             </div>
@@ -630,7 +641,7 @@ export default function MusicDownloads() {
           )}
         </TabsContent>
         <TabsContent value="cache">
-          <section className="border-y px-1">
+          <section className="flex flex-col gap-3 px-1">
             <CacheRow
               kind="metadata"
               stats={caches?.metadata ?? null}

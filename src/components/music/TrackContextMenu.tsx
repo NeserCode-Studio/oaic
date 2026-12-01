@@ -1,4 +1,8 @@
-import { useState, type ReactNode } from "react";
+import {
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+} from "react";
 import { Download, ListEnd, ListMusic, ListPlus } from "lucide-react";
 
 import { SaveToLocalPlaylistDialog } from "@/components/music/LocalPlaylistDialogs";
@@ -17,6 +21,23 @@ import { addTrackToQueue, asAppError, startDownload } from "@/lib/music-api";
 import { runPlaybackCommand, usePlayback } from "@/lib/playback-store";
 import type { Track } from "@/shared/music";
 
+const INTERACTIVE_CONTROL_SELECTOR = [
+  "button",
+  "a",
+  "input",
+  "select",
+  "textarea",
+  "label",
+  '[role="button"]',
+  '[role="checkbox"]',
+  '[role="radio"]',
+  '[role="switch"]',
+  '[role="slider"]',
+  '[role="tab"]',
+  '[role="option"]',
+  '[contenteditable="true"]',
+].join(",");
+
 export function TrackContextMenu({
   track,
   children,
@@ -33,6 +54,19 @@ export function TrackContextMenu({
       ? 0
       : Math.min(queue.currentIndex + 1, queue.items.length);
 
+  const suppressNestedControlContextMenu = (
+    event: ReactMouseEvent<HTMLElement>
+  ) => {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const control = target.closest(INTERACTIVE_CONTROL_SELECTOR);
+    if (!control || control.hasAttribute("data-track-context-menu-surface")) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+  };
+
   const download = async () => {
     try {
       await startDownload(track, "lossless");
@@ -47,7 +81,12 @@ export function TrackContextMenu({
   return (
     <>
       <ContextMenu>
-        <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
+        <ContextMenuTrigger
+          asChild
+          onContextMenuCapture={suppressNestedControlContextMenu}
+        >
+          {children}
+        </ContextMenuTrigger>
         <ContextMenuContent>
           <ContextMenuSub>
             <ContextMenuSubTrigger>

@@ -36,10 +36,7 @@ export default function Titlebar() {
   }
 
   return (
-    <div
-      className="bg-background fixed top-0 z-50 flex h-8 w-full flex-row items-center justify-between border-b pl-2 shadow-sm transition-colors duration-100 ease-in-out"
-      data-tauri-drag-region
-    >
+    <div className="bg-background fixed top-0 z-50 flex h-8 w-full flex-row items-center border-b pl-2 shadow-sm transition-colors duration-100 ease-in-out select-none">
       <Menubar className="text-muted-foreground h-6 w-fit gap-1 rounded-none border-0 bg-transparent p-0 shadow-none transition-colors duration-100 ease-in-out">
         <MenubarMenu>
           <MenubarTrigger className="h-full w-fit px-2 text-sm">
@@ -133,6 +130,11 @@ export default function Titlebar() {
         </MenubarMenu>
       </Menubar>
 
+      <div
+        className="h-full min-w-0 flex-1"
+        data-tauri-drag-region
+        aria-hidden="true"
+      />
       <TitlebarOperations />
     </div>
   );

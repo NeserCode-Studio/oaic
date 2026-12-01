@@ -7,6 +7,7 @@ use super::{
 
 pub const PLAYBACK_STATE_EVENT: &str = "playback://state";
 pub const PLAYBACK_PROGRESS_EVENT: &str = "playback://progress";
+pub const PLAYBACK_SPECTRUM_EVENT: &str = "playback://spectrum";
 pub const QUEUE_CHANGED_EVENT: &str = "queue://changed";
 pub const PROVIDER_STATUS_EVENT: &str = "provider://status";
 pub const ACCOUNT_STATUS_EVENT: &str = "account://status";
@@ -61,6 +62,15 @@ pub struct PlaybackProgressEvent {
     pub position_ms: u64,
     pub duration_ms: u64,
     pub buffered_ms: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaybackSpectrumEvent {
+    pub state_version: u64,
+    pub bass: f32,
+    pub mid: f32,
+    pub treble: f32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -123,5 +133,20 @@ mod tests {
         assert_eq!(value["version"], 7);
         assert_eq!(value["payload"]["stateVersion"], 7);
         assert_eq!(value["payload"]["positionMs"], 1_000);
+    }
+
+    #[test]
+    fn spectrum_uses_the_documented_frontend_field_names() {
+        let event = PlaybackSpectrumEvent {
+            state_version: 9,
+            bass: 0.1,
+            mid: 0.2,
+            treble: 0.3,
+        };
+        let value = serde_json::to_value(event).expect("serialize spectrum");
+        assert_eq!(value["stateVersion"], 9);
+        assert!((value["bass"].as_f64().expect("bass") - 0.1).abs() < 0.000_001);
+        assert!((value["mid"].as_f64().expect("mid") - 0.2).abs() < 0.000_001);
+        assert!((value["treble"].as_f64().expect("treble") - 0.3).abs() < 0.000_001);
     }
 }

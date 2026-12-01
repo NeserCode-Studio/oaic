@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { MessageCircle } from "lucide-react";
+import { ChevronLeft, ChevronRight, MessageCircle } from "lucide-react";
 
 import { useI18n } from "@/composables";
 import { Button } from "@/components/ui/button";
@@ -39,11 +39,50 @@ export function TrackCommentsView({ trackId }: { trackId: SourceTrackId }) {
   return (
     <section className="flex flex-col gap-3" aria-busy={loading}>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="flex items-center gap-2 text-sm font-medium">
+        <h2 className="flex items-center gap-2 text-base font-semibold">
           <MessageCircle className="size-4" />
           {t("Music.optional.comments.title")}
+          {state?.comments.total != null ? (
+            <span className="text-muted-foreground text-xs font-normal tabular-nums">
+              {t("Music.optional.comments.count").replace(
+                "{count}",
+                String(state.comments.total)
+              )}
+            </span>
+          ) : null}
         </h2>
-        {state?.comments.hasMore ? (
+        {state && state.comments.page > 1 ? (
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              className="size-8"
+              aria-label={t("Music.search.previousPage")}
+              disabled={loading}
+              onClick={() => setPage((value) => Math.max(1, value - 1))}
+            >
+              <ChevronLeft />
+            </Button>
+            <span className="text-muted-foreground text-xs tabular-nums">
+              {t("Music.search.page").replace(
+                "{page}",
+                String(state.comments.page)
+              )}
+            </span>
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              className="size-8"
+              aria-label={t("Music.search.nextPage")}
+              disabled={loading || !state.comments.hasMore}
+              onClick={() => setPage((value) => value + 1)}
+            >
+              <ChevronRight />
+            </Button>
+          </div>
+        ) : state?.comments.hasMore ? (
           <Tooltip content={t("Music.search.nextPage")}>
             <Button
               type="button"
@@ -54,7 +93,7 @@ export function TrackCommentsView({ trackId }: { trackId: SourceTrackId }) {
               disabled={loading}
               onClick={() => setPage((value) => value + 1)}
             >
-              +
+              <ChevronRight />
             </Button>
           </Tooltip>
         ) : null}
@@ -65,9 +104,12 @@ export function TrackCommentsView({ trackId }: { trackId: SourceTrackId }) {
         </p>
       ) : null}
       {state && state.comments.items.length > 0 ? (
-        <div className="divide-y border-y">
+        <div className="flex flex-col gap-2">
           {state.comments.items.map((comment) => (
-            <article key={comment.id} className="px-3 py-3">
+            <article
+              key={comment.id}
+              className="bg-muted/20 rounded-lg px-4 py-3"
+            >
               <div className="flex items-baseline justify-between gap-3">
                 <p className="text-sm font-medium break-words">
                   {comment.authorName}

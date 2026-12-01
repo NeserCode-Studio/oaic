@@ -13,6 +13,7 @@ import {
 } from "@/lib/music-api";
 import {
   MUSIC_EVENTS,
+  MUSIC_UI_EVENTS,
   type AppError,
   type PlaybackProgressEvent,
   type PlaybackSnapshot,
@@ -114,6 +115,7 @@ function start() {
       MUSIC_EVENTS.playbackState,
       ({ payload: event }) => {
         if (event.version <= control.playback.version) return;
+        const wasPlaying = control.playback.state === "playing";
         const trackChanged =
           event.payload.track?.source !== control.playback.track?.source ||
           event.payload.track?.nativeId !== control.playback.track?.nativeId;
@@ -134,6 +136,12 @@ function start() {
           durationMs: playback.durationMs,
           bufferedMs: 0,
         });
+        if (
+          event.payload.state === "playing" &&
+          (trackChanged || !wasPlaying)
+        ) {
+          window.dispatchEvent(new Event(MUSIC_UI_EVENTS.recentPlayed));
+        }
       }
     )
   );

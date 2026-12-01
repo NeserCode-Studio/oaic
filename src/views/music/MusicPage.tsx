@@ -14,7 +14,7 @@ export function MusicPage({
 }) {
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-6 py-6">
-      <header className="flex min-h-10 flex-wrap items-center justify-between gap-4">
+      <header className="bg-background sticky top-0 z-20 -ml-6 flex min-h-16 flex-wrap items-center justify-between gap-4 py-3 pl-6">
         <div className="flex min-w-0 items-center gap-2">
           {leading}
           <h1 className="min-w-0 text-xl font-semibold break-words">{title}</h1>
@@ -34,7 +34,7 @@ export function MusicEmptyState({
   title: string;
 }) {
   return (
-    <div className="flex min-h-48 flex-col items-center justify-center gap-3 border-y px-6 py-10 text-center">
+    <div className="bg-muted/20 flex min-h-48 flex-col items-center justify-center gap-3 rounded-lg px-6 py-10 text-center">
       <Icon className="text-muted-foreground size-7" />
       <p className="text-muted-foreground text-sm">{title}</p>
     </div>

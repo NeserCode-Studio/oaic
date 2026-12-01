@@ -12,17 +12,21 @@ use crate::{
     diagnostics::logging::{LogLevel, LogRecord, RuntimeLogger},
     domain::{
         model::{
-            LibraryExport, LibraryImportSummary, LibrarySnapshot, LocalPlaylist, PlayHistoryEntry,
-            Track, UserProfile,
+            LibraryExport, LibraryImportSummary, LibrarySnapshot, LocalCollectionFavorite,
+            LocalCollectionItem, LocalCollectionKind, LocalPlaylist, PlayHistoryEntry, Track,
+            UserProfile,
         },
-        AppError, AppErrorKind, MusicSource, SourceTrackId,
+        AppError, AppErrorKind, MusicSource, SourceId, SourceTrackId,
     },
     providers::{
         netease::NeteaseClient, qq::QqClient, Page, PageRequest, ProviderCapability,
         ProviderRegistry, UserPlaylists,
     },
     security::session::AccountSessionStore,
-    storage::{Database, LibraryStore, LibraryTransferStore, LocalPlaylistStore},
+    storage::{
+        Database, LibraryStore, LibraryTransferStore, LocalCollectionFavoriteStore,
+        LocalPlaylistStore,
+    },
 };
 
 const MAX_LIBRARY_TRANSFER_BYTES: usize = 64 * 1024 * 1024;
@@ -38,6 +42,7 @@ pub struct LibraryService {
     registry: ProviderRegistry,
     store: LibraryStore,
     local_store: LocalPlaylistStore,
+    collection_store: LocalCollectionFavoriteStore,
     transfer_store: LibraryTransferStore,
     session_store: Option<AccountSessionStore>,
     logger: Option<Arc<RuntimeLogger>>,
@@ -60,6 +65,7 @@ impl LibraryService {
             registry,
             store: LibraryStore::new(Arc::clone(&database)),
             local_store: LocalPlaylistStore::new(Arc::clone(&database)),
+            collection_store: LocalCollectionFavoriteStore::new(Arc::clone(&database)),
             transfer_store: LibraryTransferStore::new(Arc::clone(&database)),
             session_store,
             logger: Some(logger),
@@ -223,6 +229,37 @@ impl LibraryService {
             )),
         })
         .await
+    }
+
+    pub async fn local_collection_favorite(
+        &self,
+        kind: LocalCollectionKind,
+        id: SourceId,
+    ) -> Result<bool, AppError> {
+        let store = self.collection_store.clone();
+        tauri::async_runtime::spawn_blocking(move || store.contains(kind, &id))
+            .await
+            .map_err(|_| AppError::internal("local collection storage task failed"))?
+    }
+
+    pub async fn set_local_collection_favorite(
+        &self,
+        item: LocalCollectionItem,
+        favorite: bool,
+    ) -> Result<bool, AppError> {
+        let store = self.collection_store.clone();
+        tauri::async_runtime::spawn_blocking(move || store.set(&item, favorite))
+            .await
+            .map_err(|_| AppError::internal("local collection storage task failed"))?
+    }
+
+    pub async fn local_collection_favorites(
+        &self,
+    ) -> Result<Vec<LocalCollectionFavorite>, AppError> {
+        let store = self.collection_store.clone();
+        tauri::async_runtime::spawn_blocking(move || store.list())
+            .await
+            .map_err(|_| AppError::internal("local collection storage task failed"))?
     }
 
     pub async fn export_library(&self, directory: PathBuf) -> Result<PathBuf, AppError> {

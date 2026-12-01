@@ -59,6 +59,8 @@ pub struct Track {
     pub duration_ms: u64,
     pub qualities: Vec<AudioQuality>,
     pub availability: Availability,
+    #[serde(default)]
+    pub introduction: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,6 +80,42 @@ pub struct Album {
     pub cover_url: Option<String>,
     pub release_date: Option<String>,
     pub track_count: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LocalCollectionKind {
+    Album,
+    Artist,
+}
+
+impl LocalCollectionKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Album => "album",
+            Self::Artist => "artist",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum LocalCollectionItem {
+    Album { album: Album },
+    Artist { artist: Artist },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum LocalCollectionFavorite {
+    Album {
+        album: Album,
+        favorited_at_ms: u64,
+    },
+    Artist {
+        artist: Artist,
+        favorited_at_ms: u64,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -205,9 +243,41 @@ pub struct LibrarySnapshot<T> {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct LyricWord {
+    pub position_ms: u64,
+    pub duration_ms: Option<u64>,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LyricLinkKind {
+    Artist,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LyricLink {
+    pub kind: LyricLinkKind,
+    pub id: SourceId,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LyricSegment {
+    pub text: String,
+    pub link: Option<LyricLink>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct LyricLine {
     pub position_ms: Option<u64>,
+    pub duration_ms: Option<u64>,
     pub text: String,
+    pub words: Vec<LyricWord>,
+    #[serde(default)]
+    pub segments: Vec<LyricSegment>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

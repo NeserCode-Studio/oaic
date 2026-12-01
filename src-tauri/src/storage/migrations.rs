@@ -236,6 +236,40 @@ const MIGRATIONS: &[Migration] = &[
             ADD COLUMN directory_path TEXT NOT NULL DEFAULT '';
     "#,
     },
+    Migration {
+        version: 6,
+        name: "recent_plays",
+        sql: r#"
+        CREATE TABLE recent_plays (
+            track_source TEXT NOT NULL CHECK (track_source IN ('netease', 'qq')),
+            track_native_id TEXT NOT NULL,
+            track_json TEXT NOT NULL CHECK (json_valid(track_json)),
+            played_at_ms INTEGER NOT NULL CHECK (played_at_ms >= 0),
+            play_count INTEGER NOT NULL DEFAULT 1 CHECK (play_count > 0),
+            PRIMARY KEY (track_source, track_native_id)
+        ) STRICT;
+
+        CREATE INDEX recent_plays_played_at_idx
+            ON recent_plays(played_at_ms DESC);
+    "#,
+    },
+    Migration {
+        version: 7,
+        name: "local_collection_favorites",
+        sql: r#"
+        CREATE TABLE local_collection_favorites (
+            source TEXT NOT NULL CHECK (source IN ('netease', 'qq')),
+            kind TEXT NOT NULL CHECK (kind IN ('album', 'artist')),
+            native_id TEXT NOT NULL,
+            payload_json TEXT NOT NULL CHECK (json_valid(payload_json)),
+            favorited_at_ms INTEGER NOT NULL CHECK (favorited_at_ms >= 0),
+            PRIMARY KEY (source, kind, native_id)
+        ) STRICT;
+
+        CREATE INDEX local_collection_favorites_time_idx
+            ON local_collection_favorites(favorited_at_ms DESC);
+    "#,
+    },
 ];
 
 pub(super) fn migrate(connection: &mut Connection) -> Result<(), StorageError> {

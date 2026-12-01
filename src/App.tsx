@@ -3,7 +3,13 @@ import "./App.css";
 import Titlebar from "@/components/framework/Titlebar";
 import CommandDialog from "@/components/framework/CommandDialog";
 import { Toaster } from "@/components/ui/sonner";
-import { Routes, Route, Navigate, useNavigate } from "react-router";
+import {
+  Routes,
+  Route,
+  Navigate,
+  useLocation,
+  useNavigate,
+} from "react-router";
 
 import { useTheme, useI18nLogic } from "@/composables";
 import {
@@ -70,6 +76,13 @@ function App() {
   const { lang, t, setLanguage } = useI18nLogic();
   /* Navigator */
   const navigate = useNavigate();
+  const location = useLocation();
+  const backgroundLocation =
+    (
+      location.state as {
+        backgroundLocation?: typeof location;
+      } | null
+    )?.backgroundLocation ?? null;
   /* Theme */
   const { theme, mode, palette, setThemeMode, setPalette } = useTheme({
     localStorageKey: "theme-mode",
@@ -100,6 +113,44 @@ function App() {
     firedRef.current = true;
 
     void lifecycle.fire("mount").then(() => lifecycle.fire("ready"));
+  }, []);
+
+  useEffect(() => {
+    const nativeContextMenuSelector = [
+      "input",
+      "textarea",
+      "select",
+      '[contenteditable="true"]',
+      "[data-native-context-menu]",
+    ].join(",");
+
+    const preventDragStart = (event: DragEvent) => {
+      const target = event.target;
+      if (
+        target instanceof Element &&
+        target.closest('[data-allow-drag="true"]')
+      ) {
+        return;
+      }
+      event.preventDefault();
+    };
+    const suppressBrowserContextMenu = (event: MouseEvent) => {
+      const target = event.target;
+      if (
+        target instanceof Element &&
+        target.closest(nativeContextMenuSelector)
+      ) {
+        return;
+      }
+      event.preventDefault();
+    };
+
+    document.addEventListener("dragstart", preventDragStart);
+    document.addEventListener("contextmenu", suppressBrowserContextMenu);
+    return () => {
+      document.removeEventListener("dragstart", preventDragStart);
+      document.removeEventListener("contextmenu", suppressBrowserContextMenu);
+    };
   }, []);
 
   useEffect(() => {
@@ -196,7 +247,7 @@ function App() {
 
                 <MusicShell>
                   <Suspense fallback={null}>
-                    <Routes>
+                    <Routes location={backgroundLocation ?? location}>
                       <Route path="/" index element={<MusicHome />} />
                       <Route
                         path="/search"
@@ -237,6 +288,11 @@ function App() {
                     </Routes>
                   </Suspense>
                 </MusicShell>
+                {backgroundLocation ? (
+                  <Suspense fallback={null}>
+                    <NowPlaying />
+                  </Suspense>
+                ) : null}
               </main>
               <SettingsDialog
                 open={settingsOpen}

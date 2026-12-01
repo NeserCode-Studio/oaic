@@ -262,7 +262,7 @@ impl CatalogService {
     }
 
     pub async fn lyrics(&self, id: SourceTrackId) -> Result<Lyrics, AppError> {
-        let key = id.cache_key("lyrics-v1");
+        let key = id.cache_key("lyrics-v5");
         if let Some(bytes) = self.cache_read(CacheNamespace::Lyrics, &key).await {
             if let Ok(lyrics) = serde_json::from_slice::<Lyrics>(&bytes) {
                 return Ok(lyrics);

@@ -11,11 +11,13 @@ use crate::{
         AppError, AppErrorKind, MusicSource, SourceId, SourceTrackId,
     },
     providers::{
-        lyrics::parse_lrc,
+        lyrics::parse_lyrics,
         media::{
             media_expiry_ms, media_protocol_error, quality_unavailable, MediaUrl, ResolvedMedia,
         },
-        AlbumDetail, ArtistDetail, Page, PageRequest, SearchKind, SearchResults, UserPlaylists,
+        provider::TrackComment,
+        AlbumDetail, ArtistDetail, Page, PageRequest, SearchKind, SearchResults, TrackComments,
+        UserPlaylists,
     },
 };
 
@@ -57,6 +59,27 @@ pub(super) fn map_track_detail(body: &Value) -> Result<Track, AppError> {
         .and_then(|songs| songs.first())
         .ok_or_else(|| protocol_error("track detail is missing"))
         .and_then(map_track)
+}
+
+pub(super) fn map_track_introduction(body: &Value) -> Option<String> {
+    let text = body
+        .pointer("/data/blocks")
+        .and_then(Value::as_array)?
+        .iter()
+        .find_map(|block| {
+            block
+                .pointer("/rnData/blocks")
+                .and_then(Value::as_array)?
+                .iter()
+                .find(|sub_block| {
+                    sub_block.get("blockCode").and_then(Value::as_str)
+                        == Some("wikiSubBlockSongInfoVo")
+                })
+                .and_then(|sub_block| sub_block.pointer("/blockInfo/desc"))
+                .and_then(Value::as_str)
+        })?
+        .trim();
+    (!text.is_empty()).then(|| text.to_string())
 }
 
 pub(super) fn map_media_resolution(
@@ -198,10 +221,59 @@ pub(super) fn map_playlist_track_page(
 pub(super) fn map_lyrics(body: &Value, track_id: SourceTrackId) -> Lyrics {
     Lyrics {
         track_id,
-        original: parse_lrc(body.pointer("/lrc/lyric").and_then(Value::as_str)),
-        translation: parse_lrc(body.pointer("/tlyric/lyric").and_then(Value::as_str)),
-        romanization: parse_lrc(body.pointer("/romalrc/lyric").and_then(Value::as_str)),
+        original: parse_lyrics(
+            body.pointer("/lrc/lyric").and_then(Value::as_str),
+            body.pointer("/yrc/lyric").and_then(Value::as_str),
+            body.pointer("/klyric/lyric").and_then(Value::as_str),
+        ),
+        translation: parse_lyrics(
+            body.pointer("/tlyric/lyric").and_then(Value::as_str),
+            body.pointer("/ytlrc/lyric").and_then(Value::as_str),
+            None,
+        ),
+        romanization: parse_lyrics(
+            body.pointer("/romalrc/lyric").and_then(Value::as_str),
+            body.pointer("/yromalrc/lyric").and_then(Value::as_str),
+            None,
+        ),
     }
+}
+
+pub(super) fn map_track_comments(
+    body: &Value,
+    track_id: SourceTrackId,
+    page: PageRequest,
+) -> Result<TrackComments, AppError> {
+    let values = body
+        .get("comments")
+        .and_then(Value::as_array)
+        .ok_or_else(|| protocol_error("track comments are missing"))?;
+    let items = map_array_slice(values, map_track_comment)?;
+    let total = optional_u64(body.get("total"));
+    let mut comments = Page::new(items, page, total);
+    if let Some(has_more) = body.get("more").and_then(Value::as_bool) {
+        comments.has_more = has_more;
+    }
+    Ok(TrackComments { track_id, comments })
+}
+
+fn map_track_comment(value: &Value) -> Result<TrackComment, AppError> {
+    Ok(TrackComment {
+        id: native_id(value.get("commentId"))?,
+        author_name: value
+            .pointer("/user/nickname")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .unwrap_or_default()
+            .to_string(),
+        avatar_url: image_url(value.get("user").unwrap_or(&Value::Null), &["avatarUrl"]),
+        content: required_string(value.get("content"), "comment content")?.to_string(),
+        liked_count: value
+            .get("likedCount")
+            .and_then(Value::as_u64)
+            .unwrap_or_default(),
+        published_at_ms: optional_u64(value.get("time")),
+    })
 }
 
 pub(super) fn map_user_profile(body: &Value) -> Result<UserProfile, AppError> {
@@ -372,6 +444,7 @@ fn map_track(value: &Value) -> Result<Track, AppError> {
             .unwrap_or_default(),
         qualities: map_qualities(value),
         availability: map_availability(value),
+        introduction: None,
     })
 }
 
@@ -785,10 +858,98 @@ mod tests {
     }
 
     #[test]
+    fn prefers_yrc_and_yrc_translation_when_available() {
+        let body = json!({
+            "lrc": { "lyric": "[00:01.00]Fallback" },
+            "yrc": { "lyric": "[1000,1000](0,200,0)你(200,300,0)好" },
+            "ytlrc": { "lyric": "[1000,1000](0,1000,0)Hello" },
+            "tlyric": { "lyric": "[00:01.00]Old translation" },
+            "yromalrc": { "lyric": "[1000,1000](0,1000,0)Ni hao" },
+            "romalrc": { "lyric": "" }
+        });
+        let id = SourceTrackId::new(MusicSource::Netease, "123").expect("track ID");
+        let lyrics = map_lyrics(&body, id);
+
+        assert_eq!(lyrics.original[0].text, "你好");
+        assert_eq!(lyrics.original[0].words.len(), 2);
+        assert_eq!(lyrics.translation[0].text, "Hello");
+        assert_eq!(lyrics.romanization[0].text, "Ni hao");
+    }
+
+    #[test]
+    fn maps_track_comments_with_total_and_pagination() {
+        let body = json!({
+            "code": 200,
+            "total": 42,
+            "more": true,
+            "comments": [{
+                "commentId": 9001,
+                "content": "A useful comment",
+                "likedCount": 12,
+                "time": 1_700_000_000_000_u64,
+                "user": {
+                    "nickname": "Listener",
+                    "avatarUrl": "https://p1.music.126.net/avatar.jpg"
+                }
+            }]
+        });
+        let id = SourceTrackId::new(MusicSource::Netease, "123").expect("track ID");
+        let result =
+            map_track_comments(&body, id, PageRequest::default()).expect("map track comments");
+
+        assert_eq!(result.comments.total, Some(42));
+        assert!(result.comments.has_more);
+        assert_eq!(result.comments.items[0].id, "9001");
+        assert_eq!(result.comments.items[0].author_name, "Listener");
+        assert_eq!(result.comments.items[0].liked_count, 12);
+        assert_eq!(
+            result.comments.items[0].published_at_ms,
+            Some(1_700_000_000_000)
+        );
+    }
+
+    #[test]
+    fn maps_song_wiki_introduction() {
+        let body = json!({
+            "code": 200,
+            "data": {
+                "blocks": [{
+                    "rnData": {
+                        "blocks": [
+                            {
+                                "blockCode": "wikiSubBlockCoverVo",
+                                "blockInfo": { "desc": "cover metadata" }
+                            },
+                            {
+                                "blockCode": "wikiSubBlockSongInfoVo",
+                                "blockInfo": {
+                                    "desc": "  这首歌记录了温柔与疗愈的力量。  "
+                                }
+                            }
+                        ]
+                    }
+                }]
+            }
+        });
+
+        assert_eq!(
+            map_track_introduction(&body).as_deref(),
+            Some("这首歌记录了温柔与疗愈的力量。")
+        );
+        assert_eq!(map_track_introduction(&json!({ "data": {} })), None);
+    }
+
+    #[test]
     fn rejects_missing_or_invalid_required_fields() {
         assert!(map_track_detail(&json!({ "songs": [] })).is_err());
         assert!(map_track(&json!({ "id": "../bad", "name": "Track" })).is_err());
         assert!(map_playlist_summary(&json!({})).is_err());
+        assert!(map_track_comments(
+            &json!({ "code": 200 }),
+            SourceTrackId::new(MusicSource::Netease, "123").expect("track ID"),
+            PageRequest::default()
+        )
+        .is_err());
     }
 
     #[test]

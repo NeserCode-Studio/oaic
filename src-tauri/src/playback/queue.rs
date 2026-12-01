@@ -123,6 +123,58 @@ impl PlaybackQueue {
         .map(|item| item.expect("insert always mutates"))
     }
 
+    pub fn insert_many(
+        &self,
+        tracks: Vec<Track>,
+        index: Option<usize>,
+    ) -> Result<Vec<QueueItem>, AppError> {
+        if tracks.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.mutate(|state| {
+            let index = index.unwrap_or(state.snapshot.items.len());
+            if index > state.snapshot.items.len() {
+                return Err(queue_error(
+                    AppErrorKind::InvalidInput,
+                    "queue_index_out_of_range",
+                ));
+            }
+
+            let added_at_ms = now_ms();
+            let next_queue_id = state
+                .snapshot
+                .next_queue_id
+                .checked_add(tracks.len() as u64)
+                .ok_or_else(|| queue_error(AppErrorKind::Internal, "queue_id_exhausted"))?;
+            let mut items = Vec::with_capacity(tracks.len());
+            for (queue_id, track) in (state.snapshot.next_queue_id..next_queue_id).zip(tracks) {
+                let item = QueueItem {
+                    queue_id,
+                    track,
+                    added_at_ms,
+                    state: QueueItemState::Pending,
+                };
+                items.push(item);
+            }
+            state.snapshot.next_queue_id = next_queue_id;
+
+            if state
+                .snapshot
+                .current_index
+                .is_some_and(|current| index <= current)
+            {
+                state.snapshot.current_index = state
+                    .snapshot
+                    .current_index
+                    .map(|current| current + items.len());
+            }
+            state.prepared_next = None;
+            state.snapshot.items.splice(index..index, items.clone());
+            Ok(Some(items))
+        })
+        .map(|items| items.expect("insert_many always mutates"))
+    }
+
     pub fn play_now(&self, track: Track) -> Result<Track, AppError> {
         self.mutate(|state| {
             let index = state
@@ -452,6 +504,7 @@ mod tests {
             duration_ms: 10_000,
             qualities: Vec::new(),
             availability: Availability::Available,
+            introduction: None,
         }
     }
 
@@ -468,6 +521,40 @@ mod tests {
         assert_eq!(queue.current().expect("current").id.native_id, "3");
         queue.remove(first.queue_id).expect("remove first");
         assert_eq!(queue.current().expect("current").id.native_id, "3");
+    }
+
+    #[test]
+    fn insert_many_preserves_order_and_current_identity() {
+        let queue = queue();
+        queue.play_now(track("1")).expect("play first");
+        let items = queue
+            .insert_many(vec![track("2"), track("3")], None)
+            .expect("insert batch");
+        assert_eq!(items.len(), 2);
+        assert_eq!(
+            queue
+                .snapshot()
+                .items
+                .iter()
+                .map(|item| item.track.id.native_id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["1", "2", "3"]
+        );
+        assert_eq!(queue.current().expect("current").id.native_id, "1");
+
+        queue
+            .insert_many(vec![track("4")], Some(0))
+            .expect("insert batch before current");
+        assert_eq!(queue.current().expect("current").id.native_id, "1");
+        assert_eq!(
+            queue
+                .snapshot()
+                .items
+                .iter()
+                .map(|item| item.track.id.native_id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["4", "1", "2", "3"]
+        );
     }
 
     #[test]

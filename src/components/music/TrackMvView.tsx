@@ -46,7 +46,7 @@ export function TrackMvView({ trackId }: { trackId: SourceTrackId }) {
         <MonitorPlay className="size-4" />
         {t("Music.optional.mv.title")}
       </h2>
-      <div className="flex min-w-0 items-center gap-4 border-y py-4">
+      <div className="bg-muted/20 flex min-w-0 items-center gap-4 rounded-lg p-4">
         <CoverImage
           source={mv.id.source}
           url={mv.coverUrl}

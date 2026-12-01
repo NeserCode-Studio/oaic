@@ -84,6 +84,11 @@ pub(crate) struct MockServer {
 
 impl MockServer {
     pub(crate) fn start(response: MockResponse) -> Self {
+        Self::start_sequence(vec![response])
+    }
+
+    pub(crate) fn start_sequence(responses: Vec<MockResponse>) -> Self {
+        assert!(!responses.is_empty(), "mock server needs a response");
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind local mock server");
         let address = listener.local_addr().expect("mock server address");
         listener
@@ -93,14 +98,19 @@ impl MockServer {
         let stopping = Arc::new(AtomicBool::new(false));
         let worker_requests = Arc::clone(&requests);
         let worker_stopping = Arc::clone(&stopping);
+        let responses = Arc::new(responses);
         let worker = thread::spawn(move || {
+            let mut response_index = 0;
             while !worker_stopping.load(Ordering::Acquire) {
                 match listener.accept() {
                     Ok((stream, _)) => {
                         stream
                             .set_nonblocking(false)
                             .expect("blocking mock connection");
-                        handle_connection(stream, &response, &worker_requests);
+                        let response =
+                            &responses[response_index.min(responses.len().saturating_sub(1))];
+                        response_index = response_index.saturating_add(1);
+                        handle_connection(stream, response, &worker_requests);
                     }
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                         thread::sleep(Duration::from_millis(2));

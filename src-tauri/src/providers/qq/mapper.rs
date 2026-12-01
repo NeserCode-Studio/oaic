@@ -10,7 +10,7 @@ use crate::{
         AppError, AppErrorKind, MusicSource, SourceId, SourceTrackId,
     },
     providers::{
-        lyrics::parse_lrc,
+        lyrics::{parse_lrc, parse_lyrics},
         media::{
             media_expiry_ms, media_protocol_error, quality_unavailable, MediaUrl, ResolvedMedia,
         },
@@ -48,10 +48,12 @@ pub(super) fn map_search(
 }
 
 pub(super) fn map_track_detail(body: &Value) -> Result<Track, AppError> {
-    map_track(
+    let mut track = map_track(
         body.pointer("/songinfo/data/track_info")
             .ok_or_else(|| protocol_error("qq_protocol_error", "track detail is missing"))?,
-    )
+    )?;
+    track.introduction = track_introduction(body);
+    Ok(track)
 }
 
 pub(super) fn map_media_resolution(
@@ -233,9 +235,10 @@ pub(super) fn map_playlist_detail(
 }
 
 pub(super) fn map_lyrics(body: &Value, track_id: SourceTrackId) -> Result<Lyrics, AppError> {
+    let original = decode_lyric(body.get("lyric"))?;
     Ok(Lyrics {
         track_id,
-        original: parse_lrc(decode_lyric(body.get("lyric"))?.as_deref()),
+        original: parse_lyrics(original.as_deref(), None, None),
         translation: parse_lrc(decode_lyric(body.get("trans"))?.as_deref()),
         romanization: parse_lrc(decode_lyric(body.get("roma"))?.as_deref()),
     })
@@ -265,7 +268,22 @@ fn map_track(value: &Value) -> Result<Track, AppError> {
             .saturating_mul(1_000),
         qualities: map_qualities(value),
         availability: map_availability(value),
+        introduction: None,
     })
+}
+
+fn track_introduction(body: &Value) -> Option<String> {
+    let sections = body
+        .pointer("/songinfo/data/info/intro/content")
+        .and_then(Value::as_array)?;
+    let text = sections
+        .iter()
+        .filter_map(|section| section.get("value").and_then(Value::as_str))
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    (!text.is_empty()).then_some(text)
 }
 
 fn map_artist_summary(value: &Value) -> Result<ArtistSummary, AppError> {
@@ -596,9 +614,19 @@ mod tests {
             "size_hires": 9000,
             "hires_sample": 96000
         });
-        let body = json!({ "songinfo": { "data": { "track_info": track } } });
+        let body = json!({ "songinfo": { "data": {
+            "track_info": track,
+            "info": { "intro": { "content": [
+                { "value": "First paragraph" },
+                { "value": " Second paragraph " }
+            ] } }
+        } } });
         let track = map_track_detail(&body).expect("map track detail");
         assert_eq!(track.title, "Track detail");
+        assert_eq!(
+            track.introduction.as_deref(),
+            Some("First paragraph\n\nSecond paragraph")
+        );
         assert!(track
             .qualities
             .iter()
@@ -672,6 +700,24 @@ mod tests {
             SourceTrackId::new(MusicSource::Qq, "track_mid").expect("ID")
         )
         .is_err());
+    }
+
+    #[test]
+    fn decodes_enhanced_lrc_word_timings() {
+        let body = json!({
+            "lyric": BASE64_STANDARD.encode(
+                "[00:01.00]<00:01.00>Hello <00:01.50>world<00:02.00>\n[00:03.00]Next"
+            )
+        });
+        let lyrics = map_lyrics(
+            &body,
+            SourceTrackId::new(MusicSource::Qq, "track_mid").expect("track ID"),
+        )
+        .expect("decode enhanced lyrics");
+
+        assert_eq!(lyrics.original[0].words.len(), 2);
+        assert_eq!(lyrics.original[0].words[0].duration_ms, Some(500));
+        assert_eq!(lyrics.original[0].words[1].position_ms, 1_500);
     }
 
     #[test]

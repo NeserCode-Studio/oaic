@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { Heart, History, RefreshCw } from "lucide-react";
-import { useNavigate } from "react-router";
 
 import { CoverImage } from "@/components/music/CoverImage";
 import { ProviderLogo } from "@/components/music/ProviderLogo";
-import { detailPath, formatDuration } from "@/components/music/search-model";
+import { formatDuration } from "@/components/music/search-model";
+import { useTrackActivation } from "@/components/music/use-track-activation";
 import {
   LibraryError,
   LibraryPagination,
@@ -18,7 +18,11 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useI18n } from "@/composables";
-import { asAppError, getFavoriteTracks, getPlayHistory } from "@/lib/music-api";
+import {
+  asAppError,
+  getFavoriteTracks,
+  getPlayHistory,
+} from "@/lib/music-api";
 import type {
   AppError,
   LibrarySnapshot,
@@ -42,18 +46,20 @@ function LibraryTrackRow({
   playedAtMs?: number | null;
 }) {
   const { t } = useI18n();
-  const navigate = useNavigate();
+  const activation = useTrackActivation(track);
   const artists = track.artists.map((artist) => artist.name).join(", ");
   return (
     <TrackContextMenu track={track}>
       <button
         type="button"
+        data-track-context-menu-surface
         title={track.title}
         aria-label={`${track.title} - ${
           artists || t(`Music.source.${track.id.source}`)
         }`}
-        className="hover:bg-accent/50 focus-visible:ring-ring flex h-16 w-full min-w-0 items-center gap-3 border-b px-3 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
-        onClick={() => navigate(detailPath("track", track.id))}
+        className="hover:bg-accent/55 focus-visible:ring-ring my-1 flex h-16 w-full min-w-0 items-center gap-3 rounded-md px-3 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
+        onClick={activation.onClick}
+        onDoubleClick={activation.onDoubleClick}
       >
         <CoverImage
           source={track.id.source}

@@ -22,6 +22,7 @@ const XEAPI_API_URL: &str = "https://interface.music.163.com";
 const XEAPI_URL: &str = "https://interface3.music.163.com";
 const XEAPI_USER_AGENT: &str = "NeteaseMusic/9.5.61.260802021928(9005061);Dalvik/2.1.0 (Linux; U; Android 12; HBN-AL00 Build/cd737a2.0)";
 
+#[derive(Clone)]
 pub struct DeviceIdentity {
     device_id: String,
     nuid: String,

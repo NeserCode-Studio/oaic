@@ -125,7 +125,7 @@ mod tests {
     #[test]
     fn initial_schema_enforces_foreign_keys_and_cascade() {
         let database = Database::in_memory().expect("create in-memory database");
-        assert_eq!(database.schema_version().expect("schema version"), 5);
+        assert_eq!(database.schema_version().expect("schema version"), 7);
 
         let connection = database.lock().expect("lock database");
         connection
@@ -169,7 +169,7 @@ mod tests {
         }
 
         let reopened = Database::open(&path).expect("reopen file database");
-        assert_eq!(reopened.schema_version().expect("schema version"), 5);
+        assert_eq!(reopened.schema_version().expect("schema version"), 7);
         let migrations: u32 = reopened
             .lock()
             .expect("lock database")
@@ -186,7 +186,7 @@ mod tests {
                 |row| row.get(0),
             )
             .expect("read preserved setting");
-        assert_eq!(migrations, 5);
+        assert_eq!(migrations, 7);
         assert_eq!(value, "{\"mode\":\"dark\"}");
 
         drop(reopened);

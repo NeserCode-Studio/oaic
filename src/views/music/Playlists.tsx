@@ -105,60 +105,67 @@ function CloudPlaylists({
         ) : null}
         {!loading && !error && data ? (
           data.data.playlists.items.length ? (
-            <div className="grid gap-x-6 sm:grid-cols-2">
+            <div
+              className="grid grid-cols-2 gap-4 sm:grid-cols-3 xl:grid-cols-5"
+              role="list"
+            >
               {data.data.playlists.items.map((playlist) => {
                 const favorite =
                   data.data.favoritePlaylistId?.source === playlist.id.source &&
                   data.data.favoritePlaylistId.nativeId ===
                     playlist.id.nativeId;
                 return (
-                  <button
+                  <div
                     key={playlist.id.nativeId}
-                    type="button"
-                    title={playlist.name}
-                    aria-label={`${playlist.name} - ${
-                      playlist.ownerName ?? t(`Music.source.${source}`)
-                    }`}
-                    className="hover:bg-accent/50 focus-visible:ring-ring flex h-20 min-w-0 items-center gap-3 border-b px-3 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
-                    onClick={() =>
-                      navigate(detailPath("playlist", playlist.id))
-                    }
+                    role="listitem"
+                    className="min-w-0"
                   >
-                    <CoverImage
-                      source={playlist.id.source}
-                      url={playlist.coverUrl}
-                      kind="playlist"
-                      className="size-12 rounded-md"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex min-w-0 items-center gap-2">
-                        <p className="min-w-0 truncate text-sm font-medium">
-                          {playlist.name}
-                        </p>
+                    <button
+                      type="button"
+                      title={playlist.name}
+                      aria-label={`${playlist.name} - ${
+                        playlist.ownerName ?? t(`Music.source.${source}`)
+                      }`}
+                      className="group focus-visible:ring-ring bg-muted/25 hover:bg-accent/60 flex h-full w-full min-w-0 flex-col gap-3 rounded-lg p-2 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none"
+                      onClick={() =>
+                        navigate(detailPath("playlist", playlist.id))
+                      }
+                    >
+                      <span className="relative block w-full">
+                        <CoverImage
+                          source={playlist.id.source}
+                          url={playlist.coverUrl}
+                          kind="playlist"
+                          className="aspect-square w-full rounded-md"
+                        />
                         {favorite ? (
-                          <Heart className="size-3.5 shrink-0" />
+                          <span className="bg-background/85 text-foreground absolute top-2 right-2 flex size-7 items-center justify-center rounded-full shadow-sm">
+                            <Heart className="size-3.5 fill-current" />
+                          </span>
                         ) : null}
-                      </div>
-                      <p className="text-muted-foreground mt-1 truncate text-xs">
-                        {playlist.ownerName ?? t(`Music.source.${source}`)}
-                      </p>
-                    </div>
-                    <div className="flex shrink-0 flex-col items-end gap-1.5">
-                      <Badge variant="secondary" className="text-[10px]">
-                        {favorite
-                          ? t("Music.playlists.favorite")
-                          : t(`Music.playlists.kind.${playlist.kind}`)}
-                      </Badge>
-                      {playlist.trackCount != null ? (
-                        <span className="text-muted-foreground text-[11px] tabular-nums">
-                          {t("Music.search.trackCount").replace(
-                            "{count}",
-                            String(playlist.trackCount)
-                          )}
+                      </span>
+                      <span className="min-w-0 px-1 pb-1">
+                        <span className="block truncate text-sm font-medium">
+                          {playlist.name}
                         </span>
-                      ) : null}
-                    </div>
-                  </button>
+                        <span className="text-muted-foreground mt-1 flex min-w-0 items-center justify-between gap-2 text-xs">
+                          <span className="truncate">
+                            {playlist.ownerName ?? t(`Music.source.${source}`)}
+                          </span>
+                          {playlist.trackCount != null ? (
+                            <span className="shrink-0 tabular-nums">
+                              {playlist.trackCount}
+                            </span>
+                          ) : null}
+                        </span>
+                        <span className="text-muted-foreground mt-1 block truncate text-[11px]">
+                          {favorite
+                            ? t("Music.playlists.favorite")
+                            : t(`Music.playlists.kind.${playlist.kind}`)}
+                        </span>
+                      </span>
+                    </button>
+                  </div>
                 );
               })}
             </div>
@@ -211,7 +218,7 @@ function LocalPlaylists({ revision }: { revision: number }) {
   if (loading) return <SearchRowsSkeleton />;
   if (error) {
     return (
-      <div className="flex min-h-48 flex-col items-center justify-center gap-3 border-y text-center">
+      <div className="bg-muted/20 flex min-h-48 flex-col items-center justify-center gap-3 rounded-lg text-center">
         <AlertCircle className="text-muted-foreground size-7" />
         <p className="text-muted-foreground text-sm">
           {t("Music.localPlaylists.failed")}
@@ -229,7 +236,10 @@ function LocalPlaylists({ revision }: { revision: number }) {
     );
   }
   return (
-    <div className="grid gap-x-6 sm:grid-cols-2" role="list">
+    <div
+      className="grid grid-cols-2 gap-4 sm:grid-cols-3 xl:grid-cols-5"
+      role="list"
+    >
       {playlists.map((playlist) => (
         <div key={playlist.id} role="listitem" className="min-w-0">
           <button
@@ -238,26 +248,25 @@ function LocalPlaylists({ revision }: { revision: number }) {
             aria-label={`${playlist.name} - ${new Date(
               playlist.updatedAtMs
             ).toLocaleDateString()}`}
-            className="hover:bg-accent/50 focus-visible:ring-ring flex h-20 w-full min-w-0 items-center gap-3 border-b px-3 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
+            className="group focus-visible:ring-ring bg-muted/25 hover:bg-accent/60 flex h-full w-full min-w-0 flex-col gap-3 rounded-lg p-2 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none"
             onClick={() => navigate(`/local-playlist/${playlist.id}`)}
           >
-            <span className="bg-muted text-muted-foreground flex size-12 shrink-0 items-center justify-center rounded-md">
-              <ListMusic className="size-5" />
+            <span className="bg-secondary text-muted-foreground flex aspect-square w-full items-center justify-center rounded-md">
+              <ListMusic className="size-9" />
             </span>
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm font-medium">
-                {playlist.name}
+            <span className="min-w-0 px-1 pb-1">
+              <span className="flex min-w-0 items-center justify-between gap-2">
+                <span className="block min-w-0 truncate text-sm font-medium">
+                  {playlist.name}
+                </span>
+                <Badge variant="secondary" className="shrink-0 text-[10px]">
+                  {playlist.trackCount}
+                </Badge>
               </span>
               <span className="text-muted-foreground mt-1 block truncate text-xs">
                 {new Date(playlist.updatedAtMs).toLocaleDateString()}
               </span>
             </span>
-            <Badge variant="secondary" className="shrink-0 text-[10px]">
-              {t("Music.search.trackCount").replace(
-                "{count}",
-                String(playlist.trackCount)
-              )}
-            </Badge>
           </button>
         </div>
       ))}

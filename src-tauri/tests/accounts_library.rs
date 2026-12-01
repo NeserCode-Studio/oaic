@@ -58,6 +58,7 @@ fn track(source: MusicSource, native_id: &str) -> Track {
         duration_ms: 180_000,
         qualities: Vec::new(),
         availability: Availability::Available,
+        introduction: None,
     }
 }
 

@@ -9,7 +9,10 @@ use std::{
 
 use crate::{
     domain::{
-        events::{PlaybackProgressEvent, PlaybackState, PlaybackStateEvent, VersionedEvent},
+        events::{
+            PlaybackProgressEvent, PlaybackSpectrumEvent, PlaybackState, PlaybackStateEvent,
+            VersionedEvent,
+        },
         model::{PlaybackMode, QualityLevel, QueueItem, QueueSnapshot, Track},
         AppError, AppErrorKind, SourceTrackId,
     },
@@ -25,14 +28,17 @@ use crate::{
 use super::{
     load_media, AudioCache, AudioDecode, AudioDecoder, AudioEffectSettings, AudioInfo, AudioOutput,
     EffectProcessor, LoadedSource, MediaPrefetcher, NextTrackPrefetch, PcmChunk, PcmOutputSender,
-    PlaybackQueue, QueueEventSink, QueueRemoval, SharedAudioEffectSettings,
+    PlaybackQueue, QueueEventSink, QueueRemoval, SharedAudioEffectSettings, SpectrumAnalyzer,
+    SpectrumBands, SpectrumTimeline,
 };
 
 const CONTROL_POLL_INTERVAL: Duration = Duration::from_millis(5);
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
+const SPECTRUM_INTERVAL: Duration = Duration::from_millis(50);
 
 pub type PlaybackEventSink = Arc<dyn Fn(VersionedEvent<PlaybackStateEvent>) + Send + Sync>;
 pub type PlaybackProgressSink = Arc<dyn Fn(VersionedEvent<PlaybackProgressEvent>) + Send + Sync>;
+pub type PlaybackSpectrumSink = Arc<dyn Fn(PlaybackSpectrumEvent) + Send + Sync>;
 
 use serde::Serialize;
 
@@ -225,6 +231,20 @@ impl PlaybackEngine {
         Ok(item)
     }
 
+    pub fn insert_tracks(
+        &self,
+        tracks: Vec<Track>,
+        index: Option<usize>,
+    ) -> Result<Vec<QueueItem>, AppError> {
+        let _control = self
+            .queue_control
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let items = self.queue.insert_many(tracks, index)?;
+        self.schedule_prefetch();
+        Ok(items)
+    }
+
     pub fn reorder_track(
         &self,
         queue_id: u64,
@@ -335,6 +355,14 @@ impl PlaybackEngine {
         *self
             .state
             .progress_sink
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = Some(sink);
+    }
+
+    pub fn set_spectrum_sink(&self, sink: PlaybackSpectrumSink) {
+        *self
+            .state
+            .spectrum_sink
             .lock()
             .unwrap_or_else(|error| error.into_inner()) = Some(sink);
     }
@@ -560,6 +588,8 @@ impl PlaybackEngine {
         let worker_shared = Arc::clone(&shared);
         let progress_shared = Arc::clone(&shared);
         let progress_state = Arc::clone(&self.state);
+        let spectrum_shared = Arc::clone(&shared);
+        let spectrum_state = Arc::clone(&self.state);
         let services = WorkerServices {
             state: Arc::clone(&self.state),
             backend: Arc::clone(&self.backend),
@@ -570,6 +600,9 @@ impl PlaybackEngine {
         let engine = Arc::downgrade(self);
         let progress_worker = thread::spawn(move || {
             run_progress(progress_state, progress_shared, command);
+        });
+        let spectrum_worker = thread::spawn(move || {
+            run_spectrum(spectrum_state, spectrum_shared, command);
         });
         let worker = thread::spawn(move || {
             run_playback(
@@ -589,6 +622,7 @@ impl PlaybackEngine {
             shared,
             worker: Some(worker),
             progress_worker: Some(progress_worker),
+            spectrum_worker: Some(spectrum_worker),
         }
     }
 
@@ -691,7 +725,7 @@ impl PlaybackEngine {
             return GaplessCommit::Stop;
         }
         current.track = next.id.clone();
-        GaplessCommit::Committed(next)
+        GaplessCommit::Committed(Box::new(next))
     }
 
     fn play_next_after_end(self: &Arc<Self>, ended_command: u64) {
@@ -732,7 +766,7 @@ impl PlaybackEngine {
 }
 
 enum GaplessCommit {
-    Committed(Track),
+    Committed(Box<Track>),
     NoNext,
     Retry,
     Seek,
@@ -772,6 +806,7 @@ struct ActivePlayback {
     shared: Arc<ActiveShared>,
     worker: Option<thread::JoinHandle<()>>,
     progress_worker: Option<thread::JoinHandle<()>>,
+    spectrum_worker: Option<thread::JoinHandle<()>>,
 }
 
 #[derive(Default)]
@@ -786,6 +821,7 @@ struct ActiveShared {
     rendered_base_frames: AtomicU64,
     volume: Arc<AtomicU32>,
     effects: Arc<SharedAudioEffectSettings>,
+    spectrum: SpectrumTimeline,
 }
 
 impl ActiveShared {
@@ -804,6 +840,7 @@ impl ActiveShared {
     }
 
     fn request_seek(&self, position_ms: u64) {
+        self.spectrum.reset();
         *self.seek.lock().unwrap_or_else(|error| error.into_inner()) = Some(position_ms);
         let mut interrupt = self
             .seek_interrupt
@@ -839,12 +876,14 @@ impl ActiveShared {
     }
 
     fn reset_position(&self, position_ms: u64) {
+        self.spectrum.reset();
         self.start_at_ms.store(position_ms, Ordering::Release);
         self.sent_frames.store(0, Ordering::Release);
         self.rendered_base_frames.store(0, Ordering::Release);
     }
 
     fn begin_next_track(&self, info: &AudioInfo, rendered_base_frames: u64) {
+        self.spectrum.reset();
         self.start_at_ms.store(0, Ordering::Release);
         self.sent_frames.store(0, Ordering::Release);
         self.rendered_base_frames
@@ -869,6 +908,9 @@ fn stop_worker(mut active: ActivePlayback) {
         let _ = worker.join();
     }
     if let Some(worker) = active.progress_worker.take() {
+        let _ = worker.join();
+    }
+    if let Some(worker) = active.spectrum_worker.take() {
         let _ = worker.join();
     }
 }
@@ -1035,6 +1077,7 @@ fn run_playback(
     let mut track = track;
     let mut info = loaded.decoder.info().clone();
     let mut effects = EffectProcessor::new(shared.effects.snapshot(), &info, start_at_ms);
+    let mut spectrum_analyzer = SpectrumAnalyzer::new(&info);
     loaded.output.set_volume(shared.volume());
     let mut duration_ms = info.duration_ms.unwrap_or(0);
     *shared
@@ -1093,6 +1136,7 @@ fn run_playback(
         match process_seek(&state, &shared, command, &mut loaded) {
             Ok(Some(position_ms)) => {
                 effects = EffectProcessor::new(shared.effects.snapshot(), &info, position_ms);
+                spectrum_analyzer = SpectrumAnalyzer::new(&info);
             }
             Ok(None) => {}
             Err(error) => {
@@ -1126,6 +1170,9 @@ fn run_playback(
                     let mut chunk = chunk;
                     effects.update_settings(shared.effects.snapshot(), &info);
                     effects.process(&mut chunk);
+                    let spectrum_start = shared.sent_frames.load(Ordering::Acquire);
+                    let spectrum = spectrum_analyzer.process(&chunk);
+                    shared.spectrum.push(spectrum_start, chunk.frames, spectrum);
                     if let Err(error) =
                         loaded
                             .output
@@ -1177,11 +1224,13 @@ fn run_playback(
                             &shared,
                         ) {
                             GaplessCommit::Committed(next) => {
+                                let next = *next;
                                 loaded.decoder = next_decoder;
                                 track = next.id;
                                 info = next_info;
                                 duration_ms = info.duration_ms.unwrap_or(0);
                                 effects = EffectProcessor::new(shared.effects.snapshot(), &info, 0);
+                                spectrum_analyzer = SpectrumAnalyzer::new(&info);
                                 schedule_next(&queue, &prefetch, &track, quality);
                                 continue 'playback;
                             }
@@ -1354,6 +1403,37 @@ fn run_progress(state: Arc<StateStore>, shared: Arc<ActiveShared>, command: u64)
     }
 }
 
+fn run_spectrum(state: Arc<StateStore>, shared: Arc<ActiveShared>, command: u64) {
+    loop {
+        if shared.cancellation.is_cancelled() {
+            return;
+        }
+        let snapshot = state.snapshot();
+        if snapshot.command_version != command
+            || matches!(
+                snapshot.state,
+                PlaybackState::Idle
+                    | PlaybackState::Stopping
+                    | PlaybackState::Ended
+                    | PlaybackState::Error
+            )
+        {
+            return;
+        }
+        if snapshot.state == PlaybackState::Playing {
+            if let Some(output) = shared.output() {
+                let rendered_frames = rendered_track_frames(&shared, output.as_ref());
+                let bands = shared.spectrum.sample_at(rendered_frames);
+                state.publish_spectrum(command, snapshot.state_version, bands);
+            }
+        }
+        let deadline = Instant::now() + SPECTRUM_INTERVAL;
+        if !tauri::async_runtime::block_on(sleep_until(deadline, &shared.cancellation)) {
+            return;
+        }
+    }
+}
+
 fn refresh_active_position(state: &StateStore, shared: &ActiveShared, command: u64) {
     let duration_ms = state.snapshot().duration_ms;
     if let Some(position_ms) = shared.pending_seek() {
@@ -1425,6 +1505,7 @@ struct StateStore {
     publication: Mutex<()>,
     sink: Mutex<Option<PlaybackEventSink>>,
     progress_sink: Mutex<Option<PlaybackProgressSink>>,
+    spectrum_sink: Mutex<Option<PlaybackSpectrumSink>>,
 }
 
 #[derive(Default)]
@@ -1580,6 +1661,32 @@ impl StateStore {
         };
         let sink = self
             .progress_sink
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone();
+        if let Some(sink) = sink {
+            sink(event);
+        }
+    }
+
+    fn publish_spectrum(&self, command: u64, state_version: u64, bands: SpectrumBands) {
+        let event = {
+            let state = self.inner.lock().unwrap_or_else(|error| error.into_inner());
+            if state.snapshot.command_version != command
+                || state.snapshot.state_version != state_version
+                || state.snapshot.state != Some(PlaybackState::Playing)
+            {
+                return;
+            }
+            PlaybackSpectrumEvent {
+                state_version,
+                bass: bands.bass,
+                mid: bands.mid,
+                treble: bands.treble,
+            }
+        };
+        let sink = self
+            .spectrum_sink
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .clone();
@@ -1967,6 +2074,7 @@ mod tests {
             duration_ms: 2_000,
             qualities: Vec::new(),
             availability: Availability::Available,
+            introduction: None,
         }
     }
 

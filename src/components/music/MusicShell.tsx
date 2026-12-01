@@ -1,13 +1,9 @@
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { lazy, Suspense, useLayoutEffect, useRef, type ReactNode } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router";
+import { useLocalStorageState } from "ahooks";
 import {
   AlertCircle,
+  Captions,
   Download,
   Home,
   Library,
@@ -20,14 +16,17 @@ import {
   Shuffle,
   SkipBack,
   SkipForward,
+  Waves,
   type LucideIcon,
 } from "lucide-react";
 
 import { useI18n } from "@/composables";
 import { CoverImage } from "@/components/music/CoverImage";
+import { PlayerProgress } from "@/components/music/PlayerProgress";
+import { PlayerSpectrum } from "@/components/music/PlayerSpectrum";
 import { QueueList } from "@/components/music/QueueList";
 import { PlayerVolume } from "@/components/music/PlayerVolume";
-import { detailPath, formatDuration } from "@/components/music/search-model";
+import { detailPath } from "@/components/music/search-model";
 import { playbackErrorMessageKey } from "@/components/music/playback-error";
 import { Tooltip } from "@/components/framework/Tooltip";
 import { Button } from "@/components/ui/button";
@@ -37,22 +36,21 @@ import {
   HoverCardContent,
   HoverCardTrigger,
 } from "@/components/ui/hover-card";
-import { Slider } from "@/components/ui/slider";
-import {
-  clearPlaybackQueue,
-  seekPlayback,
-  setPlaybackMode,
-} from "@/lib/music-api";
-import type { AppError, PlaybackSnapshot, Track } from "@/shared/music";
+import { clearPlaybackQueue, setPlaybackMode } from "@/lib/music-api";
 import {
   playNextTrack,
   playPreviousTrack,
   runPlaybackCommand,
   togglePlayback,
   usePlayback,
-  usePlaybackProgress,
 } from "@/lib/playback-store";
 import { cn } from "@/lib/utils";
+
+const InAppLyrics = lazy(() =>
+  import("@/components/music/LyricsView").then((module) => ({
+    default: module.InAppLyrics,
+  }))
+);
 
 interface NavigationItem {
   to: string;
@@ -66,8 +64,6 @@ const navigationItems: NavigationItem[] = [
   { to: "/playlists", labelKey: "Music.nav.playlists", icon: ListMusic },
   { to: "/downloads", labelKey: "Music.nav.downloads", icon: Download },
 ];
-const PLAYER_SEEK_STEP_MS = 5_000;
-
 function MusicNavigation() {
   const { t } = useI18n();
   const location = useLocation();
@@ -177,7 +173,7 @@ function QueueHoverCard() {
         sideOffset={12}
         className="w-80 p-0"
       >
-        <div className="border-b px-4 py-3">
+        <div className="bg-muted/30 rounded-t-lg px-4 py-3">
           <h2 className="text-sm font-semibold">{t("Music.queue.title")}</h2>
           <p className="text-muted-foreground mt-1 text-xs">
             {t("Music.queue.emptyDescription")}
@@ -190,7 +186,7 @@ function QueueHoverCard() {
         ) : (
           <QueueList compact />
         )}
-        <div className="border-t p-3">
+        <div className="bg-muted/20 rounded-b-lg p-3">
           <Button
             type="button"
             variant="outline"
@@ -206,119 +202,31 @@ function QueueHoverCard() {
   );
 }
 
-function PlayerProgress({
-  hasTrack,
-  playback,
-  playbackFailure,
-  track,
+function PlayerBar({
+  inAppLyricsVisible,
+  onToggleInAppLyrics,
 }: {
-  hasTrack: boolean;
-  playback: PlaybackSnapshot;
-  playbackFailure: AppError | null;
-  track: Track | null;
+  inAppLyricsVisible: boolean;
+  onToggleInAppLyrics: () => void;
 }) {
   const { t } = useI18n();
-  const progress = usePlaybackProgress();
-  const [seekValue, setSeekValue] = useState<number | null>(null);
-  const [seekCommitted, setSeekCommitted] = useState(false);
-  const seekStartStateVersion = useRef<number | null>(null);
-  // Radix emits a matching onValueChange after onValueCommit for keyboard steps.
-  const lastCommittedValue = useRef<number | null>(null);
-  const durationMs = progress.durationMs || track?.durationMs || 0;
-  const livePositionMs =
-    durationMs > 0
-      ? Math.min(progress.positionMs, durationMs)
-      : progress.positionMs;
-  const bufferedUntilMs =
-    durationMs > 0
-      ? Math.min(durationMs, livePositionMs + progress.bufferedMs)
-      : livePositionMs + progress.bufferedMs;
-  const loading =
-    playback.state === "resolving" || playback.state === "buffering";
-  const seekPositionMs = seekValue;
-  const progressValue = seekValue ?? livePositionMs;
-
-  useEffect(() => {
-    seekStartStateVersion.current = null;
-    lastCommittedValue.current = null;
-    setSeekValue(null);
-    setSeekCommitted(false);
-  }, [playback.track?.nativeId, playback.track?.source]);
-
-  useEffect(() => {
-    if (!seekCommitted || seekValue === null || seekPositionMs === null) return;
-    if (
-      playbackFailure ||
-      playback.state === "idle" ||
-      playback.state === "error"
-    ) {
-      seekStartStateVersion.current = null;
-      lastCommittedValue.current = null;
-      setSeekValue(null);
-      setSeekCommitted(false);
-      return;
-    }
-    if (
-      seekStartStateVersion.current !== null &&
-      progress.stateVersion !== seekStartStateVersion.current &&
-      progress.stateVersion === playback.stateVersion &&
-      Math.abs(progress.positionMs - seekPositionMs) <= 500
-    ) {
-      seekStartStateVersion.current = null;
-      lastCommittedValue.current = null;
-      setSeekValue(null);
-      setSeekCommitted(false);
-    }
-  }, [
-    playback.state,
-    playback.stateVersion,
-    playbackFailure,
-    progress.positionMs,
-    progress.stateVersion,
-    seekCommitted,
-    seekPositionMs,
-    seekValue,
-  ]);
-
-  return (
-    <div className="text-muted-foreground flex w-full items-center gap-2 text-xs tabular-nums">
-      <span>{formatDuration(seekPositionMs ?? livePositionMs)}</span>
-      <Slider
-        aria-label={t("Music.player.progress")}
-        value={[progressValue]}
-        bufferedValue={bufferedUntilMs}
-        loading={loading}
-        onValueChange={([value]) => {
-          if (lastCommittedValue.current === value) {
-            lastCommittedValue.current = null;
-            return;
-          }
-          lastCommittedValue.current = null;
-          setSeekCommitted(false);
-          setSeekValue(value);
-        }}
-        onValueCommit={([value]) => {
-          seekStartStateVersion.current = playback.stateVersion;
-          lastCommittedValue.current = value;
-          setSeekCommitted(true);
-          setSeekValue(value);
-          void runPlaybackCommand(() => seekPlayback(value));
-        }}
-        max={durationMs}
-        step={PLAYER_SEEK_STEP_MS}
-        disabled={!hasTrack || durationMs === 0}
-        className="h-3 flex-1"
-      />
-      <span>{formatDuration(durationMs)}</span>
-    </div>
-  );
-}
-
-function PlayerBar() {
-  const { t } = useI18n();
   const navigate = useNavigate();
+  const location = useLocation();
   const snapshot = usePlayback();
   const { playback, queue, error } = snapshot;
+  const [storedPlayerSpectrumVisible, setStoredPlayerSpectrumVisible] =
+    useLocalStorageState<boolean>("player-spectrum-visible-v1", {
+      defaultValue: true,
+    });
+  const playerSpectrumVisible = storedPlayerSpectrumVisible !== false;
+  const backgroundLocation =
+    (
+      location.state as {
+        backgroundLocation?: typeof location;
+      } | null
+    )?.backgroundLocation ?? null;
+  const nowPlayingOpen =
+    backgroundLocation !== null || location.pathname === "/now-playing";
   const playbackFailure = error ?? playback.error;
   const playbackFailureMessage = playbackFailure
     ? t(playbackErrorMessageKey(playbackFailure))
@@ -337,8 +245,19 @@ function PlayerBar() {
   const repeatLabel = t(`Music.player.mode.${queue.mode}`);
 
   return (
-    <footer className="bg-background grid h-20 shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-4 border-t px-4 max-[700px]:gap-2 max-[700px]:px-2">
-      <div className="flex min-w-0 items-center gap-3">
+    <footer className="bg-background relative isolate grid h-20 shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-4 overflow-hidden border-t px-4 max-[700px]:gap-2 max-[700px]:px-2">
+      {playerSpectrumVisible ? (
+        <PlayerSpectrum
+          playing={playback.state === "playing"}
+          stateVersion={playback.stateVersion}
+          trackKey={
+            playback.track
+              ? `${playback.track.source}:${playback.track.nativeId}`
+              : null
+          }
+        />
+      ) : null}
+      <div className="relative z-10 flex min-w-0 items-center gap-3">
         <Tooltip content={t("Music.nav.nowPlaying")}>
           <span className="inline-flex shrink-0">
             <Button
@@ -347,8 +266,19 @@ function PlayerBar() {
               size="icon"
               className="bg-muted text-muted-foreground hover:bg-accent size-12 overflow-hidden rounded-md p-0 disabled:opacity-100"
               aria-label={t("Music.nav.nowPlaying")}
+              aria-pressed={nowPlayingOpen}
               disabled={!track}
-              onClick={() => navigate("/now-playing")}
+              onClick={() => {
+                if (nowPlayingOpen) {
+                  if (location.key === "default")
+                    navigate("/", { replace: true });
+                  else navigate(-1);
+                  return;
+                }
+                navigate("/now-playing", {
+                  state: { backgroundLocation: location },
+                });
+              }}
             >
               {track ? (
                 <CoverImage
@@ -376,7 +306,7 @@ function PlayerBar() {
         </div>
       </div>
 
-      <div className="flex w-64 flex-col items-center gap-1.5 max-[700px]:w-52">
+      <div className="relative z-10 flex w-64 flex-col items-center gap-1.5 max-[700px]:w-52">
         <div className="flex items-center gap-1">
           <PlayerButton
             label={t("Music.player.shuffle")}
@@ -438,7 +368,7 @@ function PlayerBar() {
         />
       </div>
 
-      <div className="flex min-w-0 items-center justify-end gap-1">
+      <div className="relative z-10 flex min-w-0 items-center justify-end gap-1">
         {playbackFailure ? (
           <Tooltip content={playbackFailureMessage}>
             <Button
@@ -456,6 +386,21 @@ function PlayerBar() {
             </Button>
           </Tooltip>
         ) : null}
+        <PlayerButton
+          label={t("Music.player.spectrum")}
+          pressed={playerSpectrumVisible}
+          onClick={() => setStoredPlayerSpectrumVisible(!playerSpectrumVisible)}
+        >
+          <Waves />
+        </PlayerButton>
+        <PlayerButton
+          label={t("Music.player.inAppLyrics")}
+          disabled={!track}
+          pressed={inAppLyricsVisible}
+          onClick={onToggleInAppLyrics}
+        >
+          <Captions />
+        </PlayerButton>
         <PlayerVolume volume={snapshot.volume} />
         <QueueHoverCard />
       </div>
@@ -465,6 +410,22 @@ function PlayerBar() {
 
 export default function MusicShell({ children }: { children: ReactNode }) {
   const location = useLocation();
+  const [storedInAppLyricsVisible, setStoredInAppLyricsVisible] =
+    useLocalStorageState<boolean>("in-app-lyrics-visible-v1", {
+      defaultValue: false,
+    });
+  const backgroundLocation =
+    (
+      location.state as {
+        backgroundLocation?: typeof location;
+      } | null
+    )?.backgroundLocation ?? null;
+  const viewLocation = backgroundLocation ?? location;
+  const inAppLyricsVisible = storedInAppLyricsVisible === true;
+  const showInAppLyrics =
+    inAppLyricsVisible &&
+    !backgroundLocation &&
+    viewLocation.pathname !== "/now-playing";
   const viewportRef = useRef<HTMLDivElement>(null);
   const scrollPositions = useRef(new Map<string, number>());
 
@@ -472,15 +433,15 @@ export default function MusicShell({ children }: { children: ReactNode }) {
     const frame = requestAnimationFrame(() => {
       if (viewportRef.current) {
         viewportRef.current.scrollTop =
-          scrollPositions.current.get(location.pathname) ?? 0;
+          scrollPositions.current.get(viewLocation.pathname) ?? 0;
       }
     });
     return () => cancelAnimationFrame(frame);
-  }, [location.pathname]);
+  }, [viewLocation.pathname]);
 
   return (
     <div className="app-body">
-      <div className="flex min-h-0 flex-1">
+      <div className="relative flex min-h-0 flex-1">
         <MusicNavigation />
         <div className="bg-background min-w-0 flex-1">
           <ScrollArea
@@ -488,7 +449,7 @@ export default function MusicShell({ children }: { children: ReactNode }) {
             viewportRef={viewportRef}
             onViewportScroll={(event) => {
               scrollPositions.current.set(
-                location.pathname,
+                viewLocation.pathname,
                 event.currentTarget.scrollTop
               );
             }}
@@ -496,8 +457,18 @@ export default function MusicShell({ children }: { children: ReactNode }) {
             {children}
           </ScrollArea>
         </div>
+        {showInAppLyrics ? (
+          <Suspense fallback={null}>
+            <InAppLyrics className="absolute right-4 bottom-4 z-30 max-w-[calc(100%-2rem)]" />
+          </Suspense>
+        ) : null}
       </div>
-      <PlayerBar />
+      <PlayerBar
+        inAppLyricsVisible={inAppLyricsVisible}
+        onToggleInAppLyrics={() =>
+          setStoredInAppLyricsVisible(!inAppLyricsVisible)
+        }
+      />
     </div>
   );
 }

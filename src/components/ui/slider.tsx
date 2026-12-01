@@ -3,11 +3,18 @@ import * as SliderPrimitive from "@radix-ui/react-slider";
 
 import { cn } from "@/lib/utils";
 
+type SliderStyle = React.CSSProperties & {
+  "--slider-progress"?: number;
+  "--slider-progress-position"?: string;
+  "--slider-buffered-progress"?: number;
+};
+
 interface SliderProps extends React.ComponentProps<
   typeof SliderPrimitive.Root
 > {
   bufferedValue?: number;
   loading?: boolean;
+  transformProgress?: boolean;
 }
 
 function Slider({
@@ -18,6 +25,8 @@ function Slider({
   max = 100,
   bufferedValue,
   loading = false,
+  style,
+  transformProgress = false,
   ...props
 }: SliderProps) {
   const _values = React.useMemo(
@@ -42,16 +51,26 @@ function Slider({
           100,
           Math.max(currentPercent, ((bufferedValue - min) / valueRange) * 100)
         );
+  const resolvedStyle = transformProgress
+    ? ({
+        ...style,
+        "--slider-progress": currentPercent / 100,
+        "--slider-progress-position": `${currentPercent}%`,
+        "--slider-buffered-progress": bufferedPercent / 100,
+      } as SliderStyle)
+    : style;
 
   return (
     <SliderPrimitive.Root
       data-slot="slider"
       data-loading={loading ? "" : undefined}
+      data-transform-progress={transformProgress ? "" : undefined}
       defaultValue={defaultValue}
       value={value}
       min={min}
       max={max}
       aria-busy={loading || undefined}
+      style={resolvedStyle}
       className={cn(
         "relative flex w-full touch-none items-center select-none data-[disabled]:opacity-50 data-[orientation=vertical]:h-full data-[orientation=vertical]:min-h-44 data-[orientation=vertical]:w-auto data-[orientation=vertical]:flex-col",
         className
@@ -69,7 +88,9 @@ function Slider({
             aria-hidden="true"
             data-slot="slider-buffer"
             className="bg-muted-foreground/30 pointer-events-none absolute inset-y-0 left-0 rounded-full transition-[width] duration-150 ease-linear"
-            style={{ width: `${bufferedPercent}%` }}
+            style={
+              transformProgress ? undefined : { width: `${bufferedPercent}%` }
+            }
           />
         ) : null}
         <SliderPrimitive.Range
